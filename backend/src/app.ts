@@ -3,13 +3,16 @@ import express, { Request, Response } from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
+import cookieParser from "cookie-parser";
+import authRoutes from "./routes/authRoutes";
+
+import notFoundMiddleware from "./middleware/notFoundMiddleware";
+import errorMiddleware from "./middleware/errorMiddleware";
 
 const app = express();
 
-// Security middleware
 app.use(helmet());
 
-// CORS configuration
 app.use(
   cors({
     origin: process.env.CLIENT_URL || "http://localhost:5173",
@@ -17,16 +20,15 @@ app.use(
   })
 );
 
-// Parse incoming JSON requests
 app.use(express.json());
 
-// Parse URL-encoded data
 app.use(express.urlencoded({ extended: true }));
 
-// HTTP request logger
+app.use(cookieParser());
+
 app.use(morgan("dev"));
 
-// Health check API
+// Health check
 app.get("/api/health", (req: Request, res: Response) => {
   res.status(200).json({
     success: true,
@@ -34,5 +36,14 @@ app.get("/api/health", (req: Request, res: Response) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+// Authentication routes
+app.use("/api/auth", authRoutes);
+
+// 404 middleware - must come after routes
+app.use(notFoundMiddleware);
+
+// Centralized error handler - must come last
+app.use(errorMiddleware);
 
 export default app;
