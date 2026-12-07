@@ -1,105 +1,401 @@
 
-import { Plus, CalendarDays } from "lucide-react";
-import type { Task } from "../types";
+import { useEffect, useState, type FormEvent } from "react";
+import { Plus, Trash2, CalendarDays, FolderKanban } from "lucide-react";
+import api from "../services/api";
+import { useWorkspace } from "../context/WorkspaceContext";
 
-const tasks: Task[] = [
-  {
-    _id: "1",
-    title: "Create login page",
-    status: "todo",
-    priority: "high",
-    dueDate: "2026-12-10",
-  },
-  {
-    _id: "2",
-    title: "Design dashboard",
-    status: "todo",
-    priority: "medium",
-    dueDate: "2026-12-12",
-  },
-  {
-    _id: "3",
-    title: "Build API integration",
-    status: "in-progress",
-    priority: "high",
-    dueDate: "2026-12-15",
-  },
-  {
-    _id: "4",
-    title: "Create database schema",
-    status: "done",
-    priority: "low",
-    dueDate: "2026-12-05",
-  },
-];
+type TaskStatus = "todo" | "in-progress" | "done";
+type Priority = "low" | "medium" | "high";
 
-const columns = [
+interface Project {
+  _id: string;
+  name: string;
+}
+
+interface Task {
+  _id: string;
+  title: string;
+  description?: string;
+  status: TaskStatus;
+  priority: Priority;
+  dueDate?: string;
+  project?: {
+    _id?: string;
+    name: string;
+  };
+  assignedTo?: {
+    _id: string;
+    name: string;
+    email: string;
+  };
+}
+
+const columns: { id: TaskStatus; title: string }[] = [
   { id: "todo", title: "To Do" },
   { id: "in-progress", title: "In Progress" },
-  { id: "done", title: "Completed" },
-] as const;
+  { id: "done", title: "Done" },
+];
 
-const priorityColors: Record<string, string> = {
-  high: "bg-red-100 text-red-700",
+const priorityStyles: Record<Priority, string> = {
+  low: "bg-slate-100 text-slate-600",
   medium: "bg-amber-100 text-amber-700",
-  low: "bg-emerald-100 text-emerald-700",
+  high: "bg-red-100 text-red-700",
 };
 
 export default function Tasks() {
+  const { activeWorkspace } = useWorkspace();
+  const workspaceId = activeWorkspace?.workspace._id;
+
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [showForm, setShowForm] = useState(false);
+
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const [priority, setPriority] = useState<Priority>("medium");
+  const [dueDate, setDueDate] = useState("");
+
+  const fetchData = async () => {
+    if (!workspaceId) {
+      setTasks([]);
+      setProjects([]);
+      setLoading(false);
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError("");
+
+      const [taskResponse, projectResponse] = await Promise.all([
+        api.get(`/tasks/${workspaceId}`),
+        api.get(`/projects/${workspaceId}`),
+      ]);
+
+      setTasks(taskResponse.data.tasks || []);
+      setProjects(projectResponse.data.projects || []);
+    } catch (err: any) {
+      setError(
+        err.response?.data?.message || "Unable to load tasks."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void fetchData();
+  }, [workspaceId]);
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+
+    if (!workspaceId) return;
+
+    try {
+      setSaving(true);
+      setError("");
+
+      await api.post(`/tasks/${workspaceId}`, {
+        title,
+        description,
+        projectId,
+        priority,
+        ...(dueDate && { dueDate }),
+      });
+
+      setTitle("");
+      setDescription("");
+      setProjectId("");
+      setPriority("medium");
+      setDueDate("");
+      setShowForm(false);
+
+      await fetchData();
+    } catch (err: any) {
+      setError(
+        err.response?.data?.message || "Unable to create task."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleStatusChange = async (
+    taskId: string,
+    status: TaskStatus
+  ) => {
+    if (!workspaceId) return;
+
+    const previousTasks = tasks;
+
+    setTasks((current) =>
+      current.map((task) =>
+        task._id === taskId ? { ...task, status } : task
+      )
+    );
+
+    try {
+      await api.patch(`/tasks/${workspaceId}/${taskId}`, { status });
+    } catch (err: any) {
+      setTasks(previousTasks);
+      setError(
+        err.response?.data?.message || "Unable to update task status."
+      );
+    }
+  };
+
+  const handleDelete = async (taskId: string) => {
+    if (!workspaceId) return;
+
+    if (!window.confirm("Are you sure you want to delete this task?")) {
+      return;
+    }
+
+    try {
+      await api.delete(`/tasks/${workspaceId}/${taskId}`);
+
+      setTasks((current) =>
+        current.filter((task) => task._id !== taskId)
+      );
+    } catch (err: any) {
+      setError(
+        err.response?.data?.message || "Unable to delete task."
+      );
+    }
+  };
+
+  if (!workspaceId) {
+    return (
+      <div className="rounded-xl border bg-white p-8 text-center">
+        Create or select a workspace to manage tasks.
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold">Task Board</h2>
-          <p className="text-sm text-slate-500">
-            Manage tasks across your projects.
+          <h1 className="text-2xl font-bold text-slate-900">My Tasks</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Manage tasks in {activeWorkspace?.workspace.name}.
           </p>
         </div>
 
-        <button className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white">
-          <Plus size={18} /> Add Task
+        <button
+          onClick={() => setShowForm(!showForm)}
+          disabled={projects.length === 0}
+          className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Plus size={18} />
+          New Task
         </button>
       </div>
 
-      <div className="grid items-start gap-5 lg:grid-cols-3">
-        {columns.map((column) => (
-          <section
-            key={column.id}
-            className="rounded-2xl bg-slate-100 p-4"
+      {projects.length === 0 && (
+        <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-700">
+          Create a project before adding tasks.
+        </p>
+      )}
+
+      {showForm && (
+        <form
+          onSubmit={handleCreate}
+          className="space-y-4 rounded-xl border bg-white p-5"
+        >
+          <h2 className="font-semibold">Create New Task</h2>
+
+          <input
+            required
+            minLength={2}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Task title"
+            className="w-full rounded-lg border p-3 text-sm"
+          />
+
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Task description"
+            rows={3}
+            className="w-full rounded-lg border p-3 text-sm"
+          />
+
+          <select
+            required
+            value={projectId}
+            onChange={(e) => setProjectId(e.target.value)}
+            className="w-full rounded-lg border p-3 text-sm"
           >
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="font-bold">{column.title}</h3>
-              <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold">
-                {tasks.filter((task) => task.status === column.id).length}
-              </span>
-            </div>
+            <option value="">Select project</option>
+            {projects.map((project) => (
+              <option key={project._id} value={project._id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
 
-            <div className="space-y-3">
-              {tasks
-                .filter((task) => task.status === column.id)
-                .map((task) => (
-                  <article
-                    key={task._id}
-                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
-                  >
-                    <h4 className="font-semibold">{task.title}</h4>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <select
+              value={priority}
+              onChange={(e) => setPriority(e.target.value as Priority)}
+              className="rounded-lg border p-3 text-sm"
+            >
+              <option value="low">Low Priority</option>
+              <option value="medium">Medium Priority</option>
+              <option value="high">High Priority</option>
+            </select>
 
-                    <span
-                      className={`mt-3 inline-block rounded-full px-3 py-1 text-xs font-semibold ${priorityColors[task.priority]}`}
+            <input
+              type="date"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              className="rounded-lg border p-3 text-sm"
+            />
+          </div>
+
+          <div className="flex gap-3">
+            <button
+              disabled={saving}
+              className="rounded-lg bg-indigo-600 px-5 py-2 text-sm text-white disabled:opacity-60"
+            >
+              {saving ? "Creating..." : "Create Task"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowForm(false)}
+              className="rounded-lg border px-5 py-2 text-sm"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {error && (
+        <p className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
+          {error}
+        </p>
+      )}
+
+      {loading ? (
+        <p className="py-10 text-center text-slate-500">
+          Loading tasks...
+        </p>
+      ) : (
+        <div className="grid min-w-0 gap-5 lg:grid-cols-3">
+          {columns.map((column) => {
+            const columnTasks = tasks.filter(
+              (task) => task.status === column.id
+            );
+
+            return (
+              <section
+                key={column.id}
+                className="min-w-0 rounded-xl bg-slate-100 p-4"
+              >
+                <div className="mb-4 flex items-center justify-between">
+                  <h2 className="font-semibold text-slate-800">
+                    {column.title}
+                  </h2>
+                  <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600">
+                    {columnTasks.length}
+                  </span>
+                </div>
+
+                <div className="space-y-3">
+                  {columnTasks.map((task) => (
+                    <article
+                      key={task._id}
+                      className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
                     >
-                      {task.priority} priority
-                    </span>
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-semibold text-slate-900">
+                          {task.title}
+                        </h3>
 
-                    <div className="mt-4 flex items-center gap-2 text-xs text-slate-500">
-                      <CalendarDays size={15} />
-                      {task.dueDate}
+                        <button
+                          onClick={() => handleDelete(task._id)}
+                          title="Delete task"
+                          className="shrink-0 text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 size={17} />
+                        </button>
+                      </div>
+
+                      <p className="mt-2 text-sm text-slate-500">
+                        {task.description || "No description"}
+                      </p>
+
+                      {task.project?.name && (
+                        <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+                          <FolderKanban size={14} />
+                          {task.project.name}
+                        </div>
+                      )}
+
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${priorityStyles[task.priority]}`}
+                        >
+                          {task.priority}
+                        </span>
+
+                        {task.dueDate && (
+                          <span className="flex items-center gap-1 text-xs text-slate-500">
+                            <CalendarDays size={13} />
+                            {new Date(task.dueDate).toLocaleDateString()}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-4 border-t pt-3">
+                        <label className="mb-1 block text-xs text-slate-500">
+                          Update status
+                        </label>
+
+                        <select
+                          value={task.status}
+                          onChange={(e) =>
+                            handleStatusChange(
+                              task._id,
+                              e.target.value as TaskStatus
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-200 p-2 text-sm"
+                        >
+                          <option value="todo">To Do</option>
+                          <option value="in-progress">In Progress</option>
+                          <option value="done">Done</option>
+                        </select>
+                      </div>
+
+                      {task.assignedTo?.name && (
+                        <p className="mt-3 text-xs text-slate-500">
+                          Assigned to: {task.assignedTo.name}
+                        </p>
+                      )}
+                    </article>
+                  ))}
+
+                  {columnTasks.length === 0 && (
+                    <div className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400">
+                      No tasks here
                     </div>
-                  </article>
-                ))}
-            </div>
-          </section>
-        ))}
-      </div>
+                  )}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
