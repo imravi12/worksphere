@@ -5,6 +5,9 @@ import helmet from "helmet";
 import morgan from "morgan";
 import cookieParser from "cookie-parser";
 import authRoutes from "./routes/authRoutes";
+import workspaceRoutes from "./routes/workspaceRoutes";
+import projectRoutes from "./routes/projectRoutes";
+import taskRoutes from "./routes/taskRoutes";
 
 import notFoundMiddleware from "./middleware/notFoundMiddleware";
 import errorMiddleware from "./middleware/errorMiddleware";
@@ -39,6 +42,10 @@ app.get("/api/health", (req: Request, res: Response) => {
 
 // Authentication routes
 app.use("/api/auth", authRoutes);
+
+app.use("/api/workspaces", workspaceRoutes);
+app.use("/api/projects", projectRoutes);
+app.use("/api/tasks", taskRoutes);
 
 // 404 middleware - must come after routes
 app.use(notFoundMiddleware);
