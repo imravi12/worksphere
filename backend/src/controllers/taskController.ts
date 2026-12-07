@@ -96,8 +96,16 @@ export const getTasks = asyncHandler(
   }
 );
 
+
 export const updateTask = asyncHandler(
   async (req: Request, res: Response) => {
+    const role = req.workspaceRole;
+    const userId = req.userId;
+
+    if (!userId) {
+      throw new ApiError(401, "Authentication required");
+    }
+
     const allowed = [
       "title",
       "description",
@@ -115,11 +123,58 @@ export const updateTask = asyncHandler(
       }
     }
 
+    if (Object.keys(updates).length === 0) {
+      throw new ApiError(400, "No valid updates provided");
+    }
+
     if (
       updates.status !== undefined &&
       !["todo", "in-progress", "done"].includes(String(updates.status))
     ) {
       throw new ApiError(400, "Invalid task status");
+    }
+
+    // Employees can only update the status of their own assigned tasks.
+    if (role === "employee") {
+      const keys = Object.keys(updates);
+
+      if (keys.length !== 1 || keys[0] !== "status") {
+        throw new ApiError(
+          403,
+          "Employees can only update the status of their assigned tasks"
+        );
+      }
+
+      if (updates.status === undefined) {
+        throw new ApiError(400, "Task status is required");
+      }
+
+      const task = await Task.findOneAndUpdate(
+        {
+          _id: req.params.taskId,
+          workspace: req.params.workspaceId,
+          assignedTo: userId,
+        },
+        { status: updates.status },
+        { new: true, runValidators: true }
+      );
+
+      if (!task) {
+        throw new ApiError(
+          403,
+          "You can only update tasks assigned to you"
+        );
+      }
+
+      return res.status(200).json({
+        success: true,
+        task,
+      });
+    }
+
+    // Only owners and managers can edit task details.
+    if (role !== "owner" && role !== "manager") {
+      throw new ApiError(403, "You do not have permission to update tasks");
     }
 
     if (
@@ -153,12 +208,13 @@ export const updateTask = asyncHandler(
       throw new ApiError(404, "Task not found");
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       task,
     });
   }
 );
+
 
 export const deleteTask = asyncHandler(
   async (req: Request, res: Response) => {

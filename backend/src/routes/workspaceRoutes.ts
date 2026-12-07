@@ -11,6 +11,7 @@ import {
   requireWorkspaceMember,
   requireManager,
 } from "../middleware/workspaceMiddleware";
+import { validateObjectId } from "../middleware/validateObjectId";
 
 const router = Router();
 
@@ -21,12 +22,14 @@ router.get("/", getMyWorkspaces);
 
 router.get(
   "/:workspaceId/members",
+  validateObjectId("workspaceId"),
   requireWorkspaceMember,
   getWorkspaceMembers
 );
 
 router.post(
   "/:workspaceId/members",
+  validateObjectId("workspaceId"),
   requireWorkspaceMember,
   requireManager,
   addWorkspaceMember

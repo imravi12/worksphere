@@ -1,150 +1,300 @@
 
+import { useEffect, useState } from "react";
 import {
   FolderKanban,
-  CheckSquare,
+  ListTodo,
+  CheckCircle2,
   Clock,
-  Users,
-  ArrowUpRight,
-  Plus,
+  ArrowRight,
 } from "lucide-react";
-import StatCard from "../components/ui/StatCard";
+import { Link } from "react-router-dom";
+import api from "../services/api";
+import { useWorkspace } from "../context/WorkspaceContext";
 
-const projects = [
-  {
-    name: "Website Redesign",
-    description: "Redesign the company website",
-    progress: 75,
-    status: "In Progress",
-    color: "bg-indigo-500",
-  },
-  {
-    name: "Mobile Application",
-    description: "Build the mobile application",
-    progress: 45,
-    status: "In Progress",
-    color: "bg-violet-500",
-  },
-  {
-    name: "Marketing Campaign",
-    description: "Launch the new marketing campaign",
-    progress: 100,
-    status: "Completed",
-    color: "bg-emerald-500",
-  },
-];
+interface Project {
+  _id: string;
+  name: string;
+  status: string;
+  dueDate?: string;
+}
 
-const activities = [
-  "Ravi created a new project",
-  "A task was marked as completed",
-  "A new team member joined",
-];
+interface Task {
+  _id: string;
+  title: string;
+  status: string;
+  priority: string;
+  dueDate?: string;
+  project?: { name: string };
+}
 
 export default function Dashboard() {
+  const { activeWorkspace } = useWorkspace();
+  const workspaceId = activeWorkspace?.workspace._id;
+
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!workspaceId) {
+      setProjects([]);
+      setTasks([]);
+      setLoading(false);
+      return;
+    }
+
+    const loadDashboard = async () => {
+      try {
+        setLoading(true);
+        setError("");
+
+        const [projectResponse, taskResponse] = await Promise.all([
+          api.get(`/projects/${workspaceId}`),
+          api.get(`/tasks/${workspaceId}`),
+        ]);
+
+        setProjects(projectResponse.data.projects || []);
+        setTasks(taskResponse.data.tasks || []);
+      } catch (err: any) {
+        setError(
+          err.response?.data?.message || "Unable to load dashboard."
+        );
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    void loadDashboard();
+  }, [workspaceId]);
+
+  if (!workspaceId) {
+    return (
+      <div className="rounded-xl border bg-white p-10 text-center">
+        <FolderKanban className="mx-auto text-indigo-500" size={40} />
+        <h2 className="mt-3 text-lg font-semibold">Welcome to WorkSphere</h2>
+        <p className="mt-2 text-sm text-slate-500">
+          Create a workspace to start managing your projects and tasks.
+        </p>
+      </div>
+    );
+  }
+
+  const completedTasks = tasks.filter(
+    (task) => task.status === "done"
+  ).length;
+
+  const pendingTasks = tasks.filter(
+    (task) => task.status === "todo"
+  ).length;
+
+  const inProgressTasks = tasks.filter(
+    (task) => task.status === "in-progress"
+  ).length;
+
+  const completionRate = tasks.length
+    ? Math.round((completedTasks / tasks.length) * 100)
+    : 0;
+
+  const stats = [
+    {
+      title: "Total Projects",
+      value: projects.length,
+      icon: FolderKanban,
+      color: "bg-indigo-50 text-indigo-600",
+    },
+    {
+      title: "Total Tasks",
+      value: tasks.length,
+      icon: ListTodo,
+      color: "bg-blue-50 text-blue-600",
+    },
+    {
+      title: "Completed Tasks",
+      value: completedTasks,
+      icon: CheckCircle2,
+      color: "bg-green-50 text-green-600",
+    },
+    {
+      title: "Pending Tasks",
+      value: pendingTasks,
+      icon: Clock,
+      color: "bg-amber-50 text-amber-600",
+    },
+  ];
+
+  if (loading) {
+    return <div className="py-16 text-center text-slate-500">Loading dashboard...</div>;
+  }
+
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold">Good evening, Ravi 👋</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Here's what's happening in your workspace.
-          </p>
-        </div>
-
-        <button className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white hover:bg-indigo-700">
-          <Plus size={18} />
-          Create Project
-        </button>
+    <div className="space-y-7">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">
+          Dashboard
+        </h1>
+        <p className="mt-1 text-sm text-slate-500">
+          Welcome to {activeWorkspace?.workspace.name}. Here's your workspace overview.
+        </p>
       </div>
 
-      <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          title="Total Projects"
-          value={12}
-          icon={FolderKanban}
-          color="bg-indigo-100 text-indigo-600"
-          description="Sample dashboard data"
-        />
-        <StatCard
-          title="Active Projects"
-          value={8}
-          icon={Clock}
-          color="bg-amber-100 text-amber-600"
-          description="Sample dashboard data"
-        />
-        <StatCard
-          title="Completed Tasks"
-          value={34}
-          icon={CheckSquare}
-          color="bg-emerald-100 text-emerald-600"
-          description="Sample dashboard data"
-        />
-        <StatCard
-          title="Team Members"
-          value={6}
-          icon={Users}
-          color="bg-violet-100 text-violet-600"
-          description="Sample dashboard data"
-        />
-      </div>
+      {error && (
+        <p className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
+          {error}
+        </p>
+      )}
 
-      <div className="grid gap-6 xl:grid-cols-3">
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 xl:col-span-2">
-          <div className="mb-6 flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-bold">Recent Projects</h3>
-              <p className="text-sm text-slate-500">
-                Track your team's progress
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map((stat) => {
+          const Icon = stat.icon;
+
+          return (
+            <div
+              key={stat.title}
+              className="rounded-xl border bg-white p-5 shadow-sm"
+            >
+              <div className="flex items-center justify-between">
+                <p className="text-sm text-slate-500">{stat.title}</p>
+                <div className={`rounded-lg p-3 ${stat.color}`}>
+                  <Icon size={21} />
+                </div>
+              </div>
+              <p className="mt-4 text-3xl font-bold text-slate-900">
+                {stat.value}
               </p>
             </div>
-            <ArrowUpRight size={20} className="text-slate-400" />
+          );
+        })}
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section className="rounded-xl border bg-white p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold text-slate-900">
+              Task Progress
+            </h2>
+            <span className="text-sm font-semibold text-indigo-600">
+              {completionRate}%
+            </span>
           </div>
 
-          <div className="space-y-6">
-            {projects.map((project) => (
-              <div key={project.name}>
-                <div className="flex flex-wrap justify-between gap-2">
-                  <div>
-                    <h4 className="font-semibold">{project.name}</h4>
-                    <p className="text-sm text-slate-500">
-                      {project.description}
-                    </p>
-                  </div>
-                  <span className="text-sm font-semibold text-slate-600">
-                    {project.progress}%
-                  </span>
-                </div>
-
-                <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className={`h-full rounded-full ${project.color}`}
-                    style={{ width: `${project.progress}%` }}
-                  />
-                </div>
-
-                <p className="mt-2 text-xs text-slate-500">
-                  {project.status}
-                </p>
-              </div>
-            ))}
+          <div className="mt-5 h-3 overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full rounded-full bg-indigo-600 transition-all"
+              style={{ width: `${completionRate}%` }}
+            />
           </div>
+
+          <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+            <div>
+              <p className="text-xl font-bold text-slate-900">
+                {pendingTasks}
+              </p>
+              <p className="text-xs text-slate-500">To Do</p>
+            </div>
+            <div>
+              <p className="text-xl font-bold text-slate-900">
+                {inProgressTasks}
+              </p>
+              <p className="text-xs text-slate-500">In Progress</p>
+            </div>
+            <div>
+              <p className="text-xl font-bold text-green-600">
+                {completedTasks}
+              </p>
+              <p className="text-xs text-slate-500">Completed</p>
+            </div>
+          </div>
+
+          <Link
+            to="/tasks"
+            className="mt-6 flex items-center gap-2 text-sm font-semibold text-indigo-600 hover:text-indigo-800"
+          >
+            View all tasks <ArrowRight size={16} />
+          </Link>
         </section>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6">
-          <h3 className="text-lg font-bold">Recent Activity</h3>
-          <p className="mb-6 text-sm text-slate-500">
-            Latest workspace updates
-          </p>
+        <section className="rounded-xl border bg-white p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold text-slate-900">
+              Recent Tasks
+            </h2>
+            <Link
+              to="/tasks"
+              className="text-sm font-medium text-indigo-600"
+            >
+              View all
+            </Link>
+          </div>
 
-          <div className="space-y-5">
-            {activities.map((activity, index) => (
-              <div key={index} className="flex gap-3">
-                <div className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-indigo-500" />
-                <p className="text-sm text-slate-600">{activity}</p>
+          <div className="mt-4 space-y-4">
+            {tasks.slice(0, 5).map((task) => (
+              <div
+                key={task._id}
+                className="flex items-center justify-between gap-3 border-b pb-3 last:border-0"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-slate-800">
+                    {task.title}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {task.project?.name || "Project"}
+                  </p>
+                </div>
+
+                <span className="shrink-0 rounded-full bg-slate-100 px-3 py-1 text-xs capitalize text-slate-600">
+                  {task.status}
+                </span>
               </div>
             ))}
+
+            {tasks.length === 0 && (
+              <p className="py-8 text-center text-sm text-slate-400">
+                No tasks available yet.
+              </p>
+            )}
           </div>
         </section>
       </div>
+
+      <section className="rounded-xl border bg-white p-5">
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold text-slate-900">
+            Projects Overview
+          </h2>
+          <Link
+            to="/projects"
+            className="text-sm font-medium text-indigo-600"
+          >
+            View all projects
+          </Link>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {projects.slice(0, 6).map((project) => (
+            <div
+              key={project._id}
+              className="rounded-lg border p-4"
+            >
+              <h3 className="font-medium text-slate-800">
+                {project.name}
+              </h3>
+              <div className="mt-3 flex items-center justify-between">
+                <span className="text-xs capitalize text-slate-500">
+                  {project.status}
+                </span>
+                <FolderKanban size={17} className="text-indigo-500" />
+              </div>
+            </div>
+          ))}
+
+          {projects.length === 0 && (
+            <p className="py-6 text-sm text-slate-400">
+              No projects created yet.
+            </p>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

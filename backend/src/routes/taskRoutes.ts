@@ -11,15 +11,34 @@ import {
   updateTask,
   deleteTask,
 } from "../controllers/taskController";
+import { validateObjectId } from "../middleware/validateObjectId";
 
 const router = Router();
 
 router.use(authMiddleware);
-router.use("/:workspaceId", requireWorkspaceMember);
+
+router.use(
+  "/:workspaceId",
+  validateObjectId("workspaceId"),
+  requireWorkspaceMember
+);
 
 router.get("/:workspaceId", getTasks);
+
 router.post("/:workspaceId", requireManager, createTask);
-router.patch("/:workspaceId/:taskId", requireManager, updateTask);
-router.delete("/:workspaceId/:taskId", requireManager, deleteTask);
+
+// Role and assignment permissions are checked inside updateTask.
+router.patch(
+  "/:workspaceId/:taskId",
+  validateObjectId("taskId"),
+  updateTask
+);
+
+router.delete(
+  "/:workspaceId/:taskId",
+  validateObjectId("taskId"),
+  requireManager,
+  deleteTask
+);
 
 export default router;
