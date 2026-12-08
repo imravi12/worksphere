@@ -6,6 +6,7 @@ export interface IUser extends Document {
   email: string;
   password: string;
   status: "active" | "suspended";
+  refreshTokenHash?: string;
 }
 
 const userSchema = new Schema<IUser>(
@@ -34,6 +35,10 @@ const userSchema = new Schema<IUser>(
       type: String,
       enum: ["active", "suspended"],
       default: "active",
+    },
+    refreshTokenHash: {
+      type: String,
+      select: false,
     },
   },
   { timestamps: true }

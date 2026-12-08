@@ -11,11 +11,17 @@ import {
 
 import authMiddleware from "../middleware/authMiddleware";
 
+import {
+  loginLimiter,
+  registerLimiter,
+  refreshLimiter,
+} from "../middleware/authRateLimiter";
+
 const router = Router();
 
-router.post("/register", register);
-router.post("/login", login);
-router.post("/refresh", refresh);
+router.post("/register", registerLimiter, register);
+router.post("/login", loginLimiter, login);
+router.post("/refresh", refreshLimiter, refresh);
 router.post("/logout", logout);
 router.get("/me", authMiddleware, getMe);
 

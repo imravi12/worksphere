@@ -1,5 +1,5 @@
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   Plus,
   Trash2,
@@ -7,6 +7,9 @@ import {
   FolderKanban,
   Pencil,
   X,
+  Search,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import api from "../services/api";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -47,6 +50,13 @@ interface Task {
   };
 }
 
+interface Pagination {
+  page: number;
+  limit: number;
+  total: number;
+  pages: number;
+}
+
 const columns: { id: TaskStatus; title: string }[] = [
   { id: "todo", title: "To Do" },
   { id: "in-progress", title: "In Progress" },
@@ -57,6 +67,13 @@ const priorityStyles: Record<Priority, string> = {
   low: "bg-slate-100 text-slate-600",
   medium: "bg-amber-100 text-amber-700",
   high: "bg-red-100 text-red-700",
+};
+
+const initialPagination: Pagination = {
+  page: 1,
+  limit: 10,
+  total: 0,
+  pages: 1,
 };
 
 export default function Tasks() {
@@ -76,6 +93,17 @@ export default function Tasks() {
   const [showForm, setShowForm] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
 
+  // Search, filters and pagination
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState("");
+  const [projectFilter, setProjectFilter] = useState("");
+  const [assigneeFilter, setAssigneeFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] =
+    useState<Pagination>(initialPagination);
+
+  // Task form
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [projectId, setProjectId] = useState("");
@@ -94,11 +122,12 @@ export default function Tasks() {
     setShowForm(false);
   };
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     if (!workspaceId) {
       setTasks([]);
       setProjects([]);
       setMembers([]);
+      setPagination(initialPagination);
       setLoading(false);
       return;
     }
@@ -107,15 +136,37 @@ export default function Tasks() {
       setLoading(true);
       setError("");
 
-      const requests = [
-        api.get(`/tasks/${workspaceId}`),
-        api.get(`/projects/${workspaceId}`),
-      ];
+      const taskParams = {
+        page,
+        limit: 10,
+        search: search.trim() || undefined,
+        status: statusFilter || undefined,
+        priority: priorityFilter || undefined,
+        projectId: projectFilter || undefined,
+        assignedTo:
+          canManage && assigneeFilter ? assigneeFilter : undefined,
+      };
 
-      const [taskResponse, projectResponse] = await Promise.all(requests);
+      const [taskResponse, projectResponse] = await Promise.all([
+        api.get(`/tasks/${workspaceId}`, { params: taskParams }),
+        api.get(`/projects/${workspaceId}`, {
+          params: { page: 1, limit: 100 },
+        }),
+      ]);
 
       setTasks(taskResponse.data.tasks || []);
       setProjects(projectResponse.data.projects || []);
+
+      if (taskResponse.data.pagination) {
+        setPagination(taskResponse.data.pagination);
+      } else {
+        setPagination({
+          page,
+          limit: 10,
+          total: taskResponse.data.tasks?.length || 0,
+          pages: 1,
+        });
+      }
 
       if (canManage) {
         const memberResponse = await api.get(
@@ -130,11 +181,29 @@ export default function Tasks() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [
+    workspaceId,
+    canManage,
+    page,
+    search,
+    statusFilter,
+    priorityFilter,
+    projectFilter,
+    assigneeFilter,
+  ]);
 
   useEffect(() => {
     void fetchData();
-  }, [workspaceId, canManage]);
+  }, [fetchData]);
+
+  const clearFilters = () => {
+    setSearch("");
+    setStatusFilter("");
+    setPriorityFilter("");
+    setProjectFilter("");
+    setAssigneeFilter("");
+    setPage(1);
+  };
 
   const openCreateForm = () => {
     resetForm();
@@ -183,7 +252,12 @@ export default function Tasks() {
       }
 
       resetForm();
-      await fetchData();
+
+      if (page !== 1) {
+        setPage(1);
+      } else {
+        await fetchData();
+      }
     } catch (err: any) {
       setError(
         err.response?.data?.message ||
@@ -228,9 +302,11 @@ export default function Tasks() {
     try {
       await api.delete(`/tasks/${workspaceId}/${taskId}`);
 
-      setTasks((current) =>
-        current.filter((task) => task._id !== taskId)
-      );
+      if (tasks.length === 1 && page > 1) {
+        setPage((current) => current - 1);
+      } else {
+        await fetchData();
+      }
     } catch (err: any) {
       setError(err.response?.data?.message || "Unable to delete task.");
     }
@@ -246,6 +322,7 @@ export default function Tasks() {
 
   return (
     <div className="space-y-6">
+      {/* Page heading */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">My Tasks</h1>
@@ -274,6 +351,7 @@ export default function Tasks() {
         </p>
       )}
 
+      {/* Create / Edit form */}
       {showForm && canManage && (
         <form
           onSubmit={handleSubmit}
@@ -381,133 +459,265 @@ export default function Tasks() {
         </form>
       )}
 
+      {/* Search and filters */}
+      <div className="space-y-4 rounded-xl border bg-white p-4">
+        <div className="relative">
+          <Search
+            size={18}
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search tasks by title or description..."
+            className="w-full rounded-lg border py-2.5 pl-10 pr-4 text-sm outline-none focus:border-indigo-500"
+          />
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-lg border p-2.5 text-sm"
+          >
+            <option value="">All Statuses</option>
+            <option value="todo">To Do</option>
+            <option value="in-progress">In Progress</option>
+            <option value="done">Done</option>
+          </select>
+
+          <select
+            value={priorityFilter}
+            onChange={(e) => {
+              setPriorityFilter(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-lg border p-2.5 text-sm"
+          >
+            <option value="">All Priorities</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+
+          <select
+            value={projectFilter}
+            onChange={(e) => {
+              setProjectFilter(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-lg border p-2.5 text-sm"
+          >
+            <option value="">All Projects</option>
+            {projects.map((project) => (
+              <option key={project._id} value={project._id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+
+          {canManage && (
+            <select
+              value={assigneeFilter}
+              onChange={(e) => {
+                setAssigneeFilter(e.target.value);
+                setPage(1);
+              }}
+              className="rounded-lg border p-2.5 text-sm"
+            >
+              <option value="">All Assignees</option>
+              <option value="unassigned">Unassigned</option>
+              {members.map((member) => (
+                <option key={member.user._id} value={member.user._id}>
+                  {member.user.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-slate-500">
+            {pagination.total} task{pagination.total === 1 ? "" : "s"} found
+          </p>
+
+          <button
+            onClick={clearFilters}
+            className="flex items-center gap-1 text-sm font-medium text-indigo-600 hover:text-indigo-800"
+          >
+            <X size={15} />
+            Clear filters
+          </button>
+        </div>
+      </div>
+
       {error && (
         <p className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
           {error}
         </p>
       )}
 
+      {/* Kanban board */}
       {loading ? (
         <p className="py-10 text-center text-slate-500">
           Loading tasks...
         </p>
       ) : (
-        <div className="grid min-w-0 gap-5 lg:grid-cols-3">
-          {columns.map((column) => {
-            const columnTasks = tasks.filter(
-              (task) => task.status === column.id
-            );
+        <>
+          <div className="grid min-w-0 gap-5 lg:grid-cols-3">
+            {columns.map((column) => {
+              const columnTasks = tasks.filter(
+                (task) => task.status === column.id
+              );
 
-            return (
-              <section
-                key={column.id}
-                className="min-w-0 rounded-xl bg-slate-100 p-4"
-              >
-                <div className="mb-4 flex items-center justify-between">
-                  <h2 className="font-semibold text-slate-800">
-                    {column.title}
-                  </h2>
+              return (
+                <section
+                  key={column.id}
+                  className="min-w-0 rounded-xl bg-slate-100 p-4"
+                >
+                  <div className="mb-4 flex items-center justify-between">
+                    <h2 className="font-semibold text-slate-800">
+                      {column.title}
+                    </h2>
 
-                  <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600">
-                    {columnTasks.length}
-                  </span>
-                </div>
+                    <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600">
+                      {columnTasks.length}
+                    </span>
+                  </div>
 
-                <div className="space-y-3">
-                  {columnTasks.map((task) => (
-                    <article
-                      key={task._id}
-                      className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="font-semibold text-slate-900">
-                          {task.title}
-                        </h3>
+                  <div className="space-y-3">
+                    {columnTasks.map((task) => (
+                      <article
+                        key={task._id}
+                        className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="font-semibold text-slate-900">
+                            {task.title}
+                          </h3>
 
-                        {canManage && (
-                          <div className="flex shrink-0 items-center gap-3">
-                            <button
-                              onClick={() => openEditForm(task)}
-                              title="Edit task"
-                              className="text-slate-400 hover:text-indigo-600"
-                            >
-                              <Pencil size={17} />
-                            </button>
+                          {canManage && (
+                            <div className="flex shrink-0 items-center gap-3">
+                              <button
+                                onClick={() => openEditForm(task)}
+                                title="Edit task"
+                                className="text-slate-400 hover:text-indigo-600"
+                              >
+                                <Pencil size={17} />
+                              </button>
 
-                            <button
-                              onClick={() => handleDelete(task._id)}
-                              title="Delete task"
-                              className="text-slate-400 hover:text-red-600"
-                            >
-                              <Trash2 size={17} />
-                            </button>
+                              <button
+                                onClick={() => handleDelete(task._id)}
+                                title="Delete task"
+                                className="text-slate-400 hover:text-red-600"
+                              >
+                                <Trash2 size={17} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <p className="mt-2 text-sm text-slate-500">
+                          {task.description || "No description"}
+                        </p>
+
+                        {task.project?.name && (
+                          <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+                            <FolderKanban size={14} />
+                            {task.project.name}
                           </div>
                         )}
-                      </div>
 
-                      <p className="mt-2 text-sm text-slate-500">
-                        {task.description || "No description"}
-                      </p>
-
-                      {task.project?.name && (
-                        <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
-                          <FolderKanban size={14} />
-                          {task.project.name}
-                        </div>
-                      )}
-
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                        <span
-                          className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${priorityStyles[task.priority]}`}
-                        >
-                          {task.priority}
-                        </span>
-
-                        {task.dueDate && (
-                          <span className="flex items-center gap-1 text-xs text-slate-500">
-                            <CalendarDays size={13} />
-                            {new Date(task.dueDate).toLocaleDateString()}
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${priorityStyles[task.priority]}`}
+                          >
+                            {task.priority}
                           </span>
-                        )}
+
+                          {task.dueDate && (
+                            <span className="flex items-center gap-1 text-xs text-slate-500">
+                              <CalendarDays size={13} />
+                              {new Date(task.dueDate).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-4 border-t pt-3">
+                          <label className="mb-1 block text-xs text-slate-500">
+                            Update status
+                          </label>
+
+                          <select
+                            value={task.status}
+                            onChange={(e) =>
+                              handleStatusChange(
+                                task._id,
+                                e.target.value as TaskStatus
+                              )
+                            }
+                            className="w-full rounded-lg border border-slate-200 p-2 text-sm"
+                          >
+                            <option value="todo">To Do</option>
+                            <option value="in-progress">In Progress</option>
+                            <option value="done">Done</option>
+                          </select>
+                        </div>
+
+                        <p className="mt-3 text-xs text-slate-500">
+                          Assigned to: {task.assignedTo?.name || "Unassigned"}
+                        </p>
+                      </article>
+                    ))}
+
+                    {columnTasks.length === 0 && (
+                      <div className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400">
+                        No tasks here
                       </div>
+                    )}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
 
-                      <div className="mt-4 border-t pt-3">
-                        <label className="mb-1 block text-xs text-slate-500">
-                          Update status
-                        </label>
+          {/* Pagination */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4">
+            <p className="text-sm text-slate-500">
+              Page {pagination.page} of {Math.max(pagination.pages, 1)}
+              <span className="ml-2">
+                ({pagination.total} total tasks)
+              </span>
+            </p>
 
-                        <select
-                          value={task.status}
-                          onChange={(e) =>
-                            handleStatusChange(
-                              task._id,
-                              e.target.value as TaskStatus
-                            )
-                          }
-                          className="w-full rounded-lg border border-slate-200 p-2 text-sm"
-                        >
-                          <option value="todo">To Do</option>
-                          <option value="in-progress">In Progress</option>
-                          <option value="done">Done</option>
-                        </select>
-                      </div>
+            <div className="flex items-center gap-2">
+              <button
+                disabled={page <= 1}
+                onClick={() => setPage((current) => current - 1)}
+                className="flex items-center gap-1 rounded-lg border px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronLeft size={16} />
+                Previous
+              </button>
 
-                      <p className="mt-3 text-xs text-slate-500">
-                        Assigned to: {task.assignedTo?.name || "Unassigned"}
-                      </p>
-                    </article>
-                  ))}
-
-                  {columnTasks.length === 0 && (
-                    <div className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400">
-                      No tasks here
-                    </div>
-                  )}
-                </div>
-              </section>
-            );
-          })}
-        </div>
+              <button
+                disabled={page >= pagination.pages}
+                onClick={() => setPage((current) => current + 1)}
+                className="flex items-center gap-1 rounded-lg border px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Next
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          </div>
+        </>
       )}
     </div>
   );

@@ -10,6 +10,7 @@ import Projects from "./pages/Projects";
 import Tasks from "./pages/Tasks";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
 import Team from "./pages/Team";
+import Activity from "./pages/Activity";
 
 function PublicRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -37,6 +38,7 @@ function AppRoutes() {
           <Route path="/projects" element={<Projects />} />
           <Route path="/tasks" element={<Tasks />} />
           <Route path="/team" element={<Team />} />
+          <Route path="/activity" element={<Activity />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Route>

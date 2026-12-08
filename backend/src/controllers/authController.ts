@@ -1,6 +1,7 @@
 
 import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
+import { createHash, timingSafeEqual } from "crypto";
 
 import User from "../models/User";
 import ApiError from "../utils/ApiError";
@@ -18,10 +19,43 @@ const cookieOptions = {
   sameSite: "lax" as const,
 };
 
-const sendAuthCookies = (res: Response, userId: string) => {
+const hashToken = (token: string): string => {
+  return createHash("sha256").update(token).digest("hex");
+};
+
+const compareTokenHashes = (
+  storedHash: string,
+  incomingHash: string
+): boolean => {
+  const storedBuffer = Buffer.from(storedHash, "hex");
+  const incomingBuffer = Buffer.from(incomingHash, "hex");
+
+  if (
+    storedBuffer.length !== 32 ||
+    incomingBuffer.length !== 32
+  ) {
+    return false;
+  }
+
+  return timingSafeEqual(storedBuffer, incomingBuffer);
+};
+
+const createAuthTokens = (userId: string) => {
   const accessToken = generateAccessToken(userId);
   const refreshToken = generateRefreshToken(userId);
 
+  return {
+    accessToken,
+    refreshToken,
+    refreshTokenHash: hashToken(refreshToken),
+  };
+};
+
+const setAuthCookies = (
+  res: Response,
+  accessToken: string,
+  refreshToken: string
+) => {
   res.cookie("accessToken", accessToken, {
     ...cookieOptions,
     maxAge: 15 * 60 * 1000,
@@ -59,7 +93,12 @@ export const register = asyncHandler(
       password: hashedPassword,
     });
 
-    sendAuthCookies(res, user._id.toString());
+    const tokens = createAuthTokens(user._id.toString());
+
+    user.refreshTokenHash = tokens.refreshTokenHash;
+    await user.save();
+
+    setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
 
     res.status(201).json({
       success: true,
@@ -83,7 +122,9 @@ export const login = asyncHandler(
 
     const { email, password } = result.data;
 
-    const user = await User.findOne({ email }).select("+password");
+    const user = await User.findOne({ email }).select(
+      "+password +refreshTokenHash"
+    );
 
     if (!user) {
       throw new ApiError(401, "Invalid email or password");
@@ -102,7 +143,12 @@ export const login = asyncHandler(
       throw new ApiError(403, "Your account is suspended");
     }
 
-    sendAuthCookies(res, user._id.toString());
+    const tokens = createAuthTokens(user._id.toString());
+
+    user.refreshTokenHash = tokens.refreshTokenHash;
+    await user.save();
+
+    setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
 
     res.status(200).json({
       success: true,
@@ -132,13 +178,42 @@ export const refresh = asyncHandler(
       throw new ApiError(401, "Invalid or expired refresh token");
     }
 
-    const user = await User.findById(decoded.userId);
+    const incomingHash = hashToken(token);
 
-    if (!user || user.status !== "active") {
-      throw new ApiError(401, "User account is unavailable");
+    const user = await User.findById(decoded.userId).select(
+      "+refreshTokenHash"
+    );
+
+    if (
+      !user ||
+      user.status !== "active" ||
+      !user.refreshTokenHash ||
+      !compareTokenHashes(user.refreshTokenHash, incomingHash)
+    ) {
+      throw new ApiError(401, "Refresh token is invalid or has been revoked");
     }
 
-    sendAuthCookies(res, user._id.toString());
+    const tokens = createAuthTokens(user._id.toString());
+
+    // Atomically replace the old refresh-token hash.
+    const updateResult = await User.updateOne(
+      {
+        _id: user._id,
+        refreshTokenHash: incomingHash,
+        status: "active",
+      },
+      {
+        $set: {
+          refreshTokenHash: tokens.refreshTokenHash,
+        },
+      }
+    );
+
+    if (updateResult.modifiedCount !== 1) {
+      throw new ApiError(401, "Refresh token has already been used");
+    }
+
+    setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
 
     res.status(200).json({
       success: true,
@@ -148,7 +223,22 @@ export const refresh = asyncHandler(
 );
 
 export const logout = asyncHandler(
-  async (_req: Request, res: Response) => {
+  async (req: Request, res: Response) => {
+    const token = req.cookies?.refreshToken;
+
+    if (token) {
+      await User.updateOne(
+        {
+          refreshTokenHash: hashToken(token),
+        },
+        {
+          $unset: {
+            refreshTokenHash: 1,
+          },
+        }
+      );
+    }
+
     res.clearCookie("accessToken", {
       ...cookieOptions,
       path: "/",

@@ -8,6 +8,7 @@ import {
   Settings,
   BriefcaseBusiness,
   X,
+  Activity,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -20,6 +21,7 @@ const links = [
   { label: "Projects", path: "/projects", icon: FolderKanban },
   { label: "My Tasks", path: "/tasks", icon: CheckSquare },
   { label: "Team", path: "/team", icon: Users },
+  { label: "Activity", path: "/activity", icon: Activity },
   { label: "Settings", path: "/settings", icon: Settings },
 ];
 
@@ -87,4 +89,3 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
     </>
   );
 }
-

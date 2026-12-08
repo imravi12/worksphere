@@ -11,6 +11,8 @@ import taskRoutes from "./routes/taskRoutes";
 
 import notFoundMiddleware from "./middleware/notFoundMiddleware";
 import errorMiddleware from "./middleware/errorMiddleware";
+import activityRoutes from "./routes/activityRoutes";
+import csrfMiddleware from "./middleware/csrfMiddleware";
 
 const app = express();
 
@@ -29,6 +31,8 @@ app.use(express.urlencoded({ extended: true }));
 
 app.use(cookieParser());
 
+app.use(csrfMiddleware);
+
 app.use(morgan("dev"));
 
 // Health check
@@ -46,7 +50,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/workspaces", workspaceRoutes);
 app.use("/api/projects", projectRoutes);
 app.use("/api/tasks", taskRoutes);
-
+app.use("/api/activities", activityRoutes);
 // 404 middleware - must come after routes
 app.use(notFoundMiddleware);
 

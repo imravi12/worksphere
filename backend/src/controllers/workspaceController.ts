@@ -5,6 +5,7 @@ import ApiError from "../utils/ApiError";
 import Workspace from "../models/Workspace";
 import WorkspaceMember from "../models/WorkspaceMember";
 import User from "../models/User";
+import logActivity from "../utils/logActivity";
 
 
 export const createWorkspace = asyncHandler(
@@ -65,24 +66,28 @@ export const getWorkspaceMembers = asyncHandler(
   }
 );
 
+
 export const addWorkspaceMember = asyncHandler(
   async (req: Request, res: Response) => {
     const { email, role } = req.body;
 
     if (
-  typeof email !== "string" ||
-  !email.trim() ||
-  !["manager", "employee"].includes(role)
-) {
-  throw new ApiError(400, "Valid email and role are required");
-}
+      typeof email !== "string" ||
+      !email.trim() ||
+      !["manager", "employee"].includes(role)
+    ) {
+      throw new ApiError(400, "Valid email and role are required");
+    }
 
     const user = await User.findOne({
-        email: String(email).trim().toLowerCase(),
+      email: String(email).trim().toLowerCase(),
     });
 
     if (!user) {
-      throw new ApiError(404, "User account not found. Ask them to register first.");
+      throw new ApiError(
+        404,
+        "User account not found. Ask them to register first."
+      );
     }
 
     const existing = await WorkspaceMember.findOne({
@@ -98,6 +103,15 @@ export const addWorkspaceMember = asyncHandler(
       workspace: String(req.params.workspaceId),
       user: user._id,
       role,
+    });
+
+    // Log member addition activity
+    await logActivity({
+      workspaceId: String(req.params.workspaceId),
+      actorId: String(req.userId),
+      action: "member_added",
+      description: `added ${user.name} as a ${role}`,
+      targetUserId: String(user._id),
     });
 
     res.status(201).json({

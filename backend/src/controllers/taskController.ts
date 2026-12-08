@@ -5,26 +5,40 @@ import ApiError from "../utils/ApiError";
 import Task from "../models/Task";
 import Project from "../models/Project";
 import WorkspaceMember from "../models/WorkspaceMember";
+import logActivity from "../utils/logActivity";
 
+// CREATE TASK
 export const createTask = asyncHandler(
   async (req: Request, res: Response) => {
     const {
       title,
       description = "",
       projectId,
-      priority = "medium",
       assignedTo,
+      priority = "medium",
       dueDate,
     } = req.body;
 
     const workspaceId = String(req.params.workspaceId);
+    const userId = String(req.userId);
 
-    if (!title || typeof title !== "string" || title.trim().length < 2) {
-      throw new ApiError(400, "Task title must contain at least 2 characters");
+    if (
+      !title ||
+      typeof title !== "string" ||
+      title.trim().length < 2
+    ) {
+      throw new ApiError(
+        400,
+        "Task title must be at least 2 characters"
+      );
     }
 
     if (!["low", "medium", "high"].includes(priority)) {
       throw new ApiError(400, "Invalid task priority");
+    }
+
+    if (!projectId) {
+      throw new ApiError(400, "Project ID is required");
     }
 
     const project = await Project.findOne({
@@ -43,7 +57,10 @@ export const createTask = asyncHandler(
       });
 
       if (!member) {
-        throw new ApiError(400, "Assignee must belong to this workspace");
+        throw new ApiError(
+          400,
+          "Assigned user is not a workspace member"
+        );
       }
     }
 
@@ -52,185 +69,345 @@ export const createTask = asyncHandler(
       description,
       project: projectId,
       workspace: workspaceId,
-      createdBy: req.userId,
       assignedTo: assignedTo || undefined,
+      createdBy: userId,
       priority,
       dueDate: dueDate || undefined,
     });
 
+    await logActivity({
+      workspaceId,
+      actorId: userId,
+      action: "task_created",
+      description: `created task "${task.title}"`,
+      taskId: task._id.toString(),
+      projectId: String(projectId),
+    });
+
+    if (assignedTo) {
+      await logActivity({
+        workspaceId,
+        actorId: userId,
+        action: "task_assigned",
+        description: `assigned task "${task.title}"`,
+        taskId: task._id.toString(),
+        targetUserId: String(assignedTo),
+      });
+    }
+
+    const populatedTask = await Task.findById(task._id)
+      .populate("assignedTo", "name email")
+      .populate("createdBy", "name email")
+      .populate("project", "name");
+
     res.status(201).json({
       success: true,
-      task,
+      message: "Task created successfully",
+      task: populatedTask,
     });
   }
 );
 
+// GET TASKS WITH SEARCH, FILTERS AND PAGINATION
 export const getTasks = asyncHandler(
   async (req: Request, res: Response) => {
+    const workspaceId = String(req.params.workspaceId);
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(
+      100,
+      Math.max(1, Number(req.query.limit) || 10)
+    );
+
     const filter: Record<string, unknown> = {
-      workspace: req.params.workspaceId,
+      workspace: workspaceId,
     };
 
+    // Filter by project
     if (req.query.projectId) {
-      filter.project = req.query.projectId;
+      filter.project = String(req.query.projectId);
     }
 
+    // Filter by status
     if (req.query.status) {
-      filter.status = req.query.status;
+      const status = String(req.query.status);
+
+      if (!["todo", "in-progress", "done"].includes(status)) {
+        throw new ApiError(400, "Invalid task status");
+      }
+
+      filter.status = status;
     }
 
-    // Employees must only see tasks assigned to themselves.
+    // Filter by priority
+    if (req.query.priority) {
+      const priority = String(req.query.priority);
+
+      if (!["low", "medium", "high"].includes(priority)) {
+        throw new ApiError(400, "Invalid task priority");
+      }
+
+      filter.priority = priority;
+    }
+
+    // Employees can only see their assigned tasks
     if (req.workspaceRole === "employee") {
       filter.assignedTo = req.userId;
     } else if (req.query.assignedTo === "me") {
       filter.assignedTo = req.userId;
+    } else if (req.query.assignedTo) {
+      filter.assignedTo = String(req.query.assignedTo);
     }
 
-    const tasks = await Task.find(filter)
-      .populate("assignedTo", "name email")
-      .populate("createdBy", "name email")
-      .populate("project", "name")
-      .sort({ createdAt: -1 });
+    // Search by title or description
+    if (req.query.search) {
+      const search = String(req.query.search)
+        .trim()
+        .slice(0, 100);
+
+      if (search) {
+        const escapedSearch = search.replace(
+          /[.*+?^${}()|[\]\\]/g,
+          "\\$&"
+        );
+
+        filter.$or = [
+          {
+            title: {
+              $regex: escapedSearch,
+              $options: "i",
+            },
+          },
+          {
+            description: {
+              $regex: escapedSearch,
+              $options: "i",
+            },
+          },
+        ];
+      }
+    }
+
+    const [tasks, total] = await Promise.all([
+      Task.find(filter)
+        .populate("assignedTo", "name email")
+        .populate("createdBy", "name email")
+        .populate("project", "name")
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit),
+
+      Task.countDocuments(filter),
+    ]);
 
     res.status(200).json({
       success: true,
       tasks,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+        hasNextPage: page * limit < total,
+        hasPreviousPage: page > 1,
+      },
     });
   }
 );
 
+// UPDATE TASK
 export const updateTask = asyncHandler(
   async (req: Request, res: Response) => {
-    const role = req.workspaceRole;
-    const userId = req.userId;
     const workspaceId = String(req.params.workspaceId);
-    const taskId = String(req.params.taskId);
+    const userId = String(req.userId);
 
-    if (!userId) {
-      throw new ApiError(401, "Authentication required");
-    }
-
-    const allowed = [
-      "title",
-      "description",
-      "status",
-      "priority",
-      "assignedTo",
-      "dueDate",
-    ];
-
-    const updates: Record<string, unknown> = {};
-
-    for (const key of allowed) {
-      if (req.body[key] !== undefined) {
-        updates[key] = req.body[key];
-      }
-    }
-
-    if (Object.keys(updates).length === 0) {
-      throw new ApiError(400, "No valid updates provided");
-    }
-
-    if (
-      updates.status !== undefined &&
-      !["todo", "in-progress", "done"].includes(String(updates.status))
-    ) {
-      throw new ApiError(400, "Invalid task status");
-    }
-
-    // Employees can only update the status of their own assigned tasks.
-    if (role === "employee") {
-      const keys = Object.keys(updates);
-
-      if (keys.length !== 1 || keys[0] !== "status") {
-        throw new ApiError(
-          403,
-          "Employees can only update the status of assigned tasks"
-        );
-      }
-
-      const updatedTask = await Task.findOneAndUpdate(
-        {
-          _id: taskId,
-          workspace: workspaceId,
-          assignedTo: userId,
-        },
-        { status: updates.status },
-        { new: true, runValidators: true }
-      );
-
-      if (!updatedTask) {
-        throw new ApiError(
-          403,
-          "Task not found or not assigned to your account"
-        );
-      }
-
-      return res.status(200).json({
-        success: true,
-        task: updatedTask,
-      });
-    }
-
-    // Only owners and managers can edit task details.
-    if (role !== "owner" && role !== "manager") {
-      throw new ApiError(403, "You do not have permission to update tasks");
-    }
-
-    if (
-      updates.priority !== undefined &&
-      !["low", "medium", "high"].includes(String(updates.priority))
-    ) {
-      throw new ApiError(400, "Invalid task priority");
-    }
-
-    // Validate a new assignee, including when changing an existing assignment.
-    if (updates.assignedTo) {
-      const member = await WorkspaceMember.findOne({
-        workspace: workspaceId,
-        user: updates.assignedTo,
-      });
-
-      if (!member) {
-        throw new ApiError(400, "Assignee must belong to this workspace");
-      }
-    }
-
-    // Allow managers to unassign a task by sending assignedTo: null.
-    if (updates.assignedTo === null) {
-      updates.assignedTo = undefined;
-    }
-
-    const task = await Task.findOneAndUpdate(
-      {
-        _id: taskId,
-        workspace: workspaceId,
-      },
-      updates,
-      { new: true, runValidators: true }
-    );
+    const task = await Task.findOne({
+      _id: req.params.taskId,
+      workspace: workspaceId,
+    });
 
     if (!task) {
       throw new ApiError(404, "Task not found");
     }
 
-    return res.status(200).json({
+    const isEmployee = req.workspaceRole === "employee";
+
+    // EMPLOYEE: Can only update status of assigned tasks
+    if (isEmployee) {
+      if (task.assignedTo?.toString() !== userId) {
+        throw new ApiError(
+          403,
+          "You can only update your assigned tasks"
+        );
+      }
+
+      const allowedKeys = Object.keys(req.body);
+
+      if (
+        allowedKeys.length !== 1 ||
+        allowedKeys[0] !== "status"
+      ) {
+        throw new ApiError(
+          403,
+          "Employees can only update task status"
+        );
+      }
+
+      const { status } = req.body;
+
+      if (!["todo", "in-progress", "done"].includes(status)) {
+        throw new ApiError(400, "Invalid task status");
+      }
+
+      const oldStatus = task.status;
+
+      task.status = status;
+      await task.save();
+
+      if (oldStatus !== status) {
+        await logActivity({
+          workspaceId,
+          actorId: userId,
+          action: "task_status_changed",
+          description: `changed task "${task.title}" status from ${oldStatus} to ${status}`,
+          taskId: task._id.toString(),
+        });
+      }
+    } else {
+      // OWNER / MANAGER: Can update task details and assignment
+      const {
+        title,
+        description,
+        status,
+        priority,
+        dueDate,
+        assignedTo,
+      } = req.body;
+
+      if (title !== undefined) {
+        if (
+          typeof title !== "string" ||
+          title.trim().length < 2
+        ) {
+          throw new ApiError(
+            400,
+            "Task title must be at least 2 characters"
+          );
+        }
+
+        task.title = title.trim();
+      }
+
+      if (description !== undefined) {
+        task.description = description;
+      }
+
+      if (status !== undefined) {
+        if (!["todo", "in-progress", "done"].includes(status)) {
+          throw new ApiError(400, "Invalid task status");
+        }
+
+        task.status = status;
+      }
+
+      if (priority !== undefined) {
+        if (!["low", "medium", "high"].includes(priority)) {
+          throw new ApiError(400, "Invalid task priority");
+        }
+
+        task.priority = priority;
+      }
+
+      if (dueDate !== undefined) {
+        task.dueDate = dueDate || undefined;
+      }
+
+      if (assignedTo !== undefined) {
+        if (assignedTo) {
+          const member = await WorkspaceMember.findOne({
+            workspace: workspaceId,
+            user: assignedTo,
+          });
+
+          if (!member) {
+            throw new ApiError(
+              400,
+              "Assigned user is not a workspace member"
+            );
+          }
+        }
+
+        const previousAssignee = task.assignedTo?.toString();
+        const newAssignee = assignedTo
+          ? String(assignedTo)
+          : undefined;
+
+        if (previousAssignee !== newAssignee) {
+          task.assignedTo = newAssignee as typeof task.assignedTo;
+
+          await logActivity({
+            workspaceId,
+            actorId: userId,
+            action: newAssignee
+              ? "task_assigned"
+              : "task_unassigned",
+            description: newAssignee
+              ? `assigned task "${task.title}"`
+              : `unassigned task "${task.title}"`,
+            taskId: task._id.toString(),
+            ...(newAssignee && {
+              targetUserId: newAssignee,
+            }),
+          });
+        }
+      }
+
+      await task.save();
+
+      await logActivity({
+        workspaceId,
+        actorId: userId,
+        action: "task_updated",
+        description: `updated task "${task.title}"`,
+        taskId: task._id.toString(),
+      });
+    }
+
+    const updatedTask = await Task.findById(task._id)
+      .populate("assignedTo", "name email")
+      .populate("createdBy", "name email")
+      .populate("project", "name");
+
+    res.status(200).json({
       success: true,
-      task,
+      message: "Task updated successfully",
+      task: updatedTask,
     });
   }
 );
 
+// DELETE TASK
 export const deleteTask = asyncHandler(
   async (req: Request, res: Response) => {
+    const workspaceId = String(req.params.workspaceId);
+    const userId = String(req.userId);
+
     const task = await Task.findOneAndDelete({
       _id: req.params.taskId,
-      workspace: req.params.workspaceId,
+      workspace: workspaceId,
     });
 
     if (!task) {
       throw new ApiError(404, "Task not found");
     }
+
+    await logActivity({
+      workspaceId,
+      actorId: userId,
+      action: "task_deleted",
+      description: `deleted task "${task.title}"`,
+      taskId: task._id.toString(),
+    });
 
     res.status(200).json({
       success: true,
