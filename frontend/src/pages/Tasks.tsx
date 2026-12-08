@@ -1,6 +1,13 @@
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Plus, Trash2, CalendarDays, FolderKanban } from "lucide-react";
+import {
+  Plus,
+  Trash2,
+  CalendarDays,
+  FolderKanban,
+  Pencil,
+  X,
+} from "lucide-react";
 import api from "../services/api";
 import { useWorkspace } from "../context/WorkspaceContext";
 
@@ -10,6 +17,16 @@ type Priority = "low" | "medium" | "high";
 interface Project {
   _id: string;
   name: string;
+}
+
+interface WorkspaceMember {
+  _id: string;
+  user: {
+    _id: string;
+    name: string;
+    email: string;
+  };
+  role: "owner" | "manager" | "employee";
 }
 
 interface Task {
@@ -44,25 +61,44 @@ const priorityStyles: Record<Priority, string> = {
 
 export default function Tasks() {
   const { activeWorkspace } = useWorkspace();
+
   const workspaceId = activeWorkspace?.workspace._id;
+  const role = activeWorkspace?.role;
+  const canManage = role === "owner" || role === "manager";
 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [members, setMembers] = useState<WorkspaceMember[]>([]);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [projectId, setProjectId] = useState("");
   const [priority, setPriority] = useState<Priority>("medium");
   const [dueDate, setDueDate] = useState("");
+  const [assignedTo, setAssignedTo] = useState("");
+
+  const resetForm = () => {
+    setTitle("");
+    setDescription("");
+    setProjectId("");
+    setPriority("medium");
+    setDueDate("");
+    setAssignedTo("");
+    setEditingTask(null);
+    setShowForm(false);
+  };
 
   const fetchData = async () => {
     if (!workspaceId) {
       setTasks([]);
       setProjects([]);
+      setMembers([]);
       setLoading(false);
       return;
     }
@@ -71,17 +107,26 @@ export default function Tasks() {
       setLoading(true);
       setError("");
 
-      const [taskResponse, projectResponse] = await Promise.all([
+      const requests = [
         api.get(`/tasks/${workspaceId}`),
         api.get(`/projects/${workspaceId}`),
-      ]);
+      ];
+
+      const [taskResponse, projectResponse] = await Promise.all(requests);
 
       setTasks(taskResponse.data.tasks || []);
       setProjects(projectResponse.data.projects || []);
+
+      if (canManage) {
+        const memberResponse = await api.get(
+          `/workspaces/${workspaceId}/members`
+        );
+        setMembers(memberResponse.data.members || []);
+      } else {
+        setMembers([]);
+      }
     } catch (err: any) {
-      setError(
-        err.response?.data?.message || "Unable to load tasks."
-      );
+      setError(err.response?.data?.message || "Unable to load tasks.");
     } finally {
       setLoading(false);
     }
@@ -89,36 +134,60 @@ export default function Tasks() {
 
   useEffect(() => {
     void fetchData();
-  }, [workspaceId]);
+  }, [workspaceId, canManage]);
 
-  const handleCreate = async (e: FormEvent) => {
+  const openCreateForm = () => {
+    resetForm();
+    setShowForm(true);
+  };
+
+  const openEditForm = (task: Task) => {
+    setEditingTask(task);
+    setTitle(task.title);
+    setDescription(task.description || "");
+    setProjectId(task.project?._id || "");
+    setPriority(task.priority);
+    setDueDate(
+      task.dueDate ? new Date(task.dueDate).toISOString().slice(0, 10) : ""
+    );
+    setAssignedTo(task.assignedTo?._id || "");
+    setShowForm(true);
+    setError("");
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
 
-    if (!workspaceId) return;
+    if (!workspaceId || !canManage) return;
 
     try {
       setSaving(true);
       setError("");
 
-      await api.post(`/tasks/${workspaceId}`, {
+      const payload = {
         title,
         description,
         projectId,
         priority,
-        ...(dueDate && { dueDate }),
-      });
+        dueDate: dueDate || null,
+        assignedTo: assignedTo || null,
+      };
 
-      setTitle("");
-      setDescription("");
-      setProjectId("");
-      setPriority("medium");
-      setDueDate("");
-      setShowForm(false);
+      if (editingTask) {
+        await api.patch(
+          `/tasks/${workspaceId}/${editingTask._id}`,
+          payload
+        );
+      } else {
+        await api.post(`/tasks/${workspaceId}`, payload);
+      }
 
+      resetForm();
       await fetchData();
     } catch (err: any) {
       setError(
-        err.response?.data?.message || "Unable to create task."
+        err.response?.data?.message ||
+          (editingTask ? "Unable to update task." : "Unable to create task.")
       );
     } finally {
       setSaving(false);
@@ -150,7 +219,7 @@ export default function Tasks() {
   };
 
   const handleDelete = async (taskId: string) => {
-    if (!workspaceId) return;
+    if (!workspaceId || !canManage) return;
 
     if (!window.confirm("Are you sure you want to delete this task?")) {
       return;
@@ -163,9 +232,7 @@ export default function Tasks() {
         current.filter((task) => task._id !== taskId)
       );
     } catch (err: any) {
-      setError(
-        err.response?.data?.message || "Unable to delete task."
-      );
+      setError(err.response?.data?.message || "Unable to delete task.");
     }
   };
 
@@ -183,32 +250,48 @@ export default function Tasks() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">My Tasks</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Manage tasks in {activeWorkspace?.workspace.name}.
+            {canManage
+              ? `Manage tasks in ${activeWorkspace?.workspace.name}.`
+              : "View and update your assigned tasks."}
           </p>
         </div>
 
-        <button
-          onClick={() => setShowForm(!showForm)}
-          disabled={projects.length === 0}
-          className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Plus size={18} />
-          New Task
-        </button>
+        {canManage && (
+          <button
+            onClick={openCreateForm}
+            disabled={projects.length === 0}
+            className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Plus size={18} />
+            New Task
+          </button>
+        )}
       </div>
 
-      {projects.length === 0 && (
+      {projects.length === 0 && canManage && (
         <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-700">
           Create a project before adding tasks.
         </p>
       )}
 
-      {showForm && (
+      {showForm && canManage && (
         <form
-          onSubmit={handleCreate}
+          onSubmit={handleSubmit}
           className="space-y-4 rounded-xl border bg-white p-5"
         >
-          <h2 className="font-semibold">Create New Task</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">
+              {editingTask ? "Edit Task" : "Create New Task"}
+            </h2>
+
+            <button
+              type="button"
+              onClick={resetForm}
+              className="text-slate-400 hover:text-slate-700"
+            >
+              <X size={20} />
+            </button>
+          </div>
 
           <input
             required
@@ -241,6 +324,21 @@ export default function Tasks() {
             ))}
           </select>
 
+          <select
+            value={assignedTo}
+            onChange={(e) => setAssignedTo(e.target.value)}
+            className="w-full rounded-lg border p-3 text-sm"
+          >
+            <option value="">Unassigned</option>
+            {members
+              .filter((member) => member.role !== "owner")
+              .map((member) => (
+                <option key={member.user._id} value={member.user._id}>
+                  {member.user.name} ({member.role})
+                </option>
+              ))}
+          </select>
+
           <div className="grid gap-4 sm:grid-cols-2">
             <select
               value={priority}
@@ -265,12 +363,16 @@ export default function Tasks() {
               disabled={saving}
               className="rounded-lg bg-indigo-600 px-5 py-2 text-sm text-white disabled:opacity-60"
             >
-              {saving ? "Creating..." : "Create Task"}
+              {saving
+                ? "Saving..."
+                : editingTask
+                  ? "Save Changes"
+                  : "Create Task"}
             </button>
 
             <button
               type="button"
-              onClick={() => setShowForm(false)}
+              onClick={resetForm}
               className="rounded-lg border px-5 py-2 text-sm"
             >
               Cancel
@@ -305,6 +407,7 @@ export default function Tasks() {
                   <h2 className="font-semibold text-slate-800">
                     {column.title}
                   </h2>
+
                   <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600">
                     {columnTasks.length}
                   </span>
@@ -321,13 +424,25 @@ export default function Tasks() {
                           {task.title}
                         </h3>
 
-                        <button
-                          onClick={() => handleDelete(task._id)}
-                          title="Delete task"
-                          className="shrink-0 text-slate-400 hover:text-red-600"
-                        >
-                          <Trash2 size={17} />
-                        </button>
+                        {canManage && (
+                          <div className="flex shrink-0 items-center gap-3">
+                            <button
+                              onClick={() => openEditForm(task)}
+                              title="Edit task"
+                              className="text-slate-400 hover:text-indigo-600"
+                            >
+                              <Pencil size={17} />
+                            </button>
+
+                            <button
+                              onClick={() => handleDelete(task._id)}
+                              title="Delete task"
+                              className="text-slate-400 hover:text-red-600"
+                            >
+                              <Trash2 size={17} />
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       <p className="mt-2 text-sm text-slate-500">
@@ -377,11 +492,9 @@ export default function Tasks() {
                         </select>
                       </div>
 
-                      {task.assignedTo?.name && (
-                        <p className="mt-3 text-xs text-slate-500">
-                          Assigned to: {task.assignedTo.name}
-                        </p>
-                      )}
+                      <p className="mt-3 text-xs text-slate-500">
+                        Assigned to: {task.assignedTo?.name || "Unassigned"}
+                      </p>
                     </article>
                   ))}
 

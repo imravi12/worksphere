@@ -53,9 +53,9 @@ export const createTask = asyncHandler(
       project: projectId,
       workspace: workspaceId,
       createdBy: req.userId,
-      assignedTo,
+      assignedTo: assignedTo || undefined,
       priority,
-      dueDate,
+      dueDate: dueDate || undefined,
     });
 
     res.status(201).json({
@@ -79,7 +79,10 @@ export const getTasks = asyncHandler(
       filter.status = req.query.status;
     }
 
-    if (req.query.assignedTo === "me") {
+    // Employees must only see tasks assigned to themselves.
+    if (req.workspaceRole === "employee") {
+      filter.assignedTo = req.userId;
+    } else if (req.query.assignedTo === "me") {
       filter.assignedTo = req.userId;
     }
 
@@ -96,11 +99,12 @@ export const getTasks = asyncHandler(
   }
 );
 
-
 export const updateTask = asyncHandler(
   async (req: Request, res: Response) => {
     const role = req.workspaceRole;
     const userId = req.userId;
+    const workspaceId = String(req.params.workspaceId);
+    const taskId = String(req.params.taskId);
 
     if (!userId) {
       throw new ApiError(401, "Authentication required");
@@ -141,34 +145,30 @@ export const updateTask = asyncHandler(
       if (keys.length !== 1 || keys[0] !== "status") {
         throw new ApiError(
           403,
-          "Employees can only update the status of their assigned tasks"
+          "Employees can only update the status of assigned tasks"
         );
       }
 
-      if (updates.status === undefined) {
-        throw new ApiError(400, "Task status is required");
-      }
-
-      const task = await Task.findOneAndUpdate(
+      const updatedTask = await Task.findOneAndUpdate(
         {
-          _id: req.params.taskId,
-          workspace: req.params.workspaceId,
+          _id: taskId,
+          workspace: workspaceId,
           assignedTo: userId,
         },
         { status: updates.status },
         { new: true, runValidators: true }
       );
 
-      if (!task) {
+      if (!updatedTask) {
         throw new ApiError(
           403,
-          "You can only update tasks assigned to you"
+          "Task not found or not assigned to your account"
         );
       }
 
       return res.status(200).json({
         success: true,
-        task,
+        task: updatedTask,
       });
     }
 
@@ -184,9 +184,10 @@ export const updateTask = asyncHandler(
       throw new ApiError(400, "Invalid task priority");
     }
 
+    // Validate a new assignee, including when changing an existing assignment.
     if (updates.assignedTo) {
       const member = await WorkspaceMember.findOne({
-        workspace: req.params.workspaceId,
+        workspace: workspaceId,
         user: updates.assignedTo,
       });
 
@@ -195,10 +196,15 @@ export const updateTask = asyncHandler(
       }
     }
 
+    // Allow managers to unassign a task by sending assignedTo: null.
+    if (updates.assignedTo === null) {
+      updates.assignedTo = undefined;
+    }
+
     const task = await Task.findOneAndUpdate(
       {
-        _id: req.params.taskId,
-        workspace: req.params.workspaceId,
+        _id: taskId,
+        workspace: workspaceId,
       },
       updates,
       { new: true, runValidators: true }
@@ -214,7 +220,6 @@ export const updateTask = asyncHandler(
     });
   }
 );
-
 
 export const deleteTask = asyncHandler(
   async (req: Request, res: Response) => {

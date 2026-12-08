@@ -1,3 +1,21 @@
+# Dependencies
 node_modules/
-dist/
+frontend/node_modules/
+backend/node_modules/
+
+# Environment variables
 .env
+.env.*
+!.env.example
+
+# Build files
+dist/
+build/
+frontend/dist/
+backend/dist/
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
