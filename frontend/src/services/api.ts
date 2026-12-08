@@ -1,12 +1,12 @@
-
 import axios, {
   type AxiosError,
   type AxiosResponse,
   type InternalAxiosRequestConfig,
 } from "axios";
 
+// Production backend URL
 const API_BASE_URL =
-  import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+  "https://worksphere-backend-9ucq.onrender.com/api";
 
 const api = axios.create({
   baseURL: API_BASE_URL,
