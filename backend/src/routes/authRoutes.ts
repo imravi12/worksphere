@@ -4,6 +4,7 @@ import { Router } from "express";
 import {
   register,
   login,
+  demoLogin,
   refresh,
   logout,
   getMe,
@@ -21,6 +22,7 @@ const router = Router();
 
 router.post("/register", registerLimiter, register);
 router.post("/login", loginLimiter, login);
+router.post("/demo", loginLimiter, demoLogin);
 router.post("/refresh", refreshLimiter, refresh);
 router.post("/logout", logout);
 router.get("/me", authMiddleware, getMe);

@@ -6,6 +6,7 @@ import {
   getMyWorkspaces,
   getWorkspaceMembers,
   addWorkspaceMember,
+  getWorkspaceStats,
 } from "../controllers/workspaceController";
 import {
   requireWorkspaceMember,
@@ -33,6 +34,13 @@ router.post(
   requireWorkspaceMember,
   requireManager,
   addWorkspaceMember
+);
+
+router.get(
+  "/:workspaceId/stats",
+  validateObjectId("workspaceId"),
+  requireWorkspaceMember,
+  getWorkspaceStats
 );
 
 export default router;

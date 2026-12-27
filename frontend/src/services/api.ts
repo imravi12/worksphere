@@ -4,9 +4,12 @@ import axios, {
   type InternalAxiosRequestConfig,
 } from "axios";
 
-// Production backend URL
+// Use configured API URL, defaulting to local API in dev and Render in prod
 const API_BASE_URL =
-  "https://worksphere-backend-9ucq.onrender.com/api";
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV
+    ? "http://localhost:5000/api"
+    : "https://worksphere-backend-9ucq.onrender.com/api");
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -62,5 +65,15 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+export const getApiErrorMessage = (
+  error: unknown,
+  fallback: string
+): string => {
+  if (axios.isAxiosError<{ message?: string }>(error)) {
+    return error.response?.data?.message || fallback;
+  }
+  return fallback;
+};
 
 export default api;

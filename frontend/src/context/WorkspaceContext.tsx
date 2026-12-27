@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useState,
@@ -41,8 +42,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     useState<WorkspaceEntry | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const refreshWorkspaces = async () => {
-    if (!user) {
+  const userId = user?.id;
+
+  const refreshWorkspaces = useCallback(async () => {
+    if (!userId) {
       setWorkspaces([]);
       setActiveWorkspace(null);
       setLoading(false);
@@ -75,11 +78,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [userId]);
 
   useEffect(() => {
-    void refreshWorkspaces();
-  }, [user?.id]);
+    const timer = window.setTimeout(() => {
+      void refreshWorkspaces();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [refreshWorkspaces]);
 
   const selectWorkspace = (id: string) => {
     const selected = workspaces.find(
@@ -113,6 +119,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useWorkspace() {
   const context = useContext(WorkspaceContext);
 

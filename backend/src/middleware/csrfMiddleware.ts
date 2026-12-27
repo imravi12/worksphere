@@ -2,8 +2,10 @@
 import { Request, Response, NextFunction } from "express";
 import ApiError from "../utils/ApiError";
 
-const allowedOrigin =
-  process.env.CLIENT_URL || "http://localhost:5173";
+const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:5173")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
 const csrfMiddleware = (
   req: Request,
@@ -18,7 +20,7 @@ const csrfMiddleware = (
 
   const origin = req.get("origin");
 
-  if (!origin || origin !== allowedOrigin) {
+  if (!origin || !allowedOrigins.includes(origin)) {
     return next(new ApiError(403, "Invalid request origin"));
   }
 

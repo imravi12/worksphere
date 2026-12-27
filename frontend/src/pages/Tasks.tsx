@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Plus,
   Trash2,
@@ -11,7 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
-import api from "../services/api";
+import api, { getApiErrorMessage } from "../services/api";
 import { useWorkspace } from "../context/WorkspaceContext";
 
 type TaskStatus = "todo" | "in-progress" | "done";
@@ -54,7 +55,9 @@ interface Pagination {
   page: number;
   limit: number;
   total: number;
-  pages: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
 }
 
 const columns: { id: TaskStatus; title: string }[] = [
@@ -73,11 +76,14 @@ const initialPagination: Pagination = {
   page: 1,
   limit: 10,
   total: 0,
-  pages: 1,
+  totalPages: 1,
+  hasNextPage: false,
+  hasPreviousPage: false,
 };
 
 export default function Tasks() {
   const { activeWorkspace } = useWorkspace();
+  const [searchParams] = useSearchParams();
 
   const workspaceId = activeWorkspace?.workspace._id;
   const role = activeWorkspace?.role;
@@ -94,12 +100,20 @@ export default function Tasks() {
   const [editingTask, setEditingTask] = useState<Task | null>(null);
 
   // Search, filters and pagination
-  const [search, setSearch] = useState("");
+  const urlSearch = searchParams.get("search") || "";
+  const [prevUrlSearch, setPrevUrlSearch] = useState(urlSearch);
+  const [search, setSearch] = useState(urlSearch);
   const [statusFilter, setStatusFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [page, setPage] = useState(1);
+
+  if (urlSearch !== prevUrlSearch) {
+    setPrevUrlSearch(urlSearch);
+    setSearch(urlSearch);
+    setPage(1);
+  }
   const [pagination, setPagination] =
     useState<Pagination>(initialPagination);
 
@@ -160,11 +174,14 @@ export default function Tasks() {
       if (taskResponse.data.pagination) {
         setPagination(taskResponse.data.pagination);
       } else {
+        const fallbackTotal = taskResponse.data.tasks?.length || 0;
         setPagination({
           page,
           limit: 10,
-          total: taskResponse.data.tasks?.length || 0,
-          pages: 1,
+          total: fallbackTotal,
+          totalPages: 1,
+          hasNextPage: false,
+          hasPreviousPage: page > 1,
         });
       }
 
@@ -176,8 +193,8 @@ export default function Tasks() {
       } else {
         setMembers([]);
       }
-    } catch (err: any) {
-      setError(err.response?.data?.message || "Unable to load tasks.");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Unable to load tasks."));
     } finally {
       setLoading(false);
     }
@@ -193,7 +210,10 @@ export default function Tasks() {
   ]);
 
   useEffect(() => {
-    void fetchData();
+    const timer = window.setTimeout(() => {
+      void fetchData();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [fetchData]);
 
   const clearFilters = () => {
@@ -258,10 +278,12 @@ export default function Tasks() {
       } else {
         await fetchData();
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err.response?.data?.message ||
-          (editingTask ? "Unable to update task." : "Unable to create task.")
+        getApiErrorMessage(
+          err,
+          editingTask ? "Unable to update task." : "Unable to create task."
+        )
       );
     } finally {
       setSaving(false);
@@ -284,11 +306,9 @@ export default function Tasks() {
 
     try {
       await api.patch(`/tasks/${workspaceId}/${taskId}`, { status });
-    } catch (err: any) {
+    } catch (err: unknown) {
       setTasks(previousTasks);
-      setError(
-        err.response?.data?.message || "Unable to update task status."
-      );
+      setError(getApiErrorMessage(err, "Unable to update task status."));
     }
   };
 
@@ -307,8 +327,8 @@ export default function Tasks() {
       } else {
         await fetchData();
       }
-    } catch (err: any) {
-      setError(err.response?.data?.message || "Unable to delete task.");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Unable to delete task."));
     }
   };
 
@@ -606,16 +626,20 @@ export default function Tasks() {
                           {canManage && (
                             <div className="flex shrink-0 items-center gap-3">
                               <button
+                                type="button"
                                 onClick={() => openEditForm(task)}
                                 title="Edit task"
+                                aria-label={`Edit task ${task.title}`}
                                 className="text-slate-400 hover:text-indigo-600"
                               >
                                 <Pencil size={17} />
                               </button>
 
                               <button
+                                type="button"
                                 onClick={() => handleDelete(task._id)}
                                 title="Delete task"
+                                aria-label={`Delete task ${task.title}`}
                                 className="text-slate-400 hover:text-red-600"
                               >
                                 <Trash2 size={17} />
@@ -651,11 +675,15 @@ export default function Tasks() {
                         </div>
 
                         <div className="mt-4 border-t pt-3">
-                          <label className="mb-1 block text-xs text-slate-500">
+                          <label
+                            htmlFor={`status-${task._id}`}
+                            className="mb-1 block text-xs text-slate-500"
+                          >
                             Update status
                           </label>
 
                           <select
+                            id={`status-${task._id}`}
                             value={task.status}
                             onChange={(e) =>
                               handleStatusChange(
@@ -691,7 +719,7 @@ export default function Tasks() {
           {/* Pagination */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4">
             <p className="text-sm text-slate-500">
-              Page {pagination.page} of {Math.max(pagination.pages, 1)}
+              Page {pagination.page} of {Math.max(pagination.totalPages, 1)}
               <span className="ml-2">
                 ({pagination.total} total tasks)
               </span>
@@ -699,7 +727,8 @@ export default function Tasks() {
 
             <div className="flex items-center gap-2">
               <button
-                disabled={page <= 1}
+                type="button"
+                disabled={!pagination.hasPreviousPage || loading}
                 onClick={() => setPage((current) => current - 1)}
                 className="flex items-center gap-1 rounded-lg border px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -708,7 +737,8 @@ export default function Tasks() {
               </button>
 
               <button
-                disabled={page >= pagination.pages}
+                type="button"
+                disabled={!pagination.hasNextPage || loading}
                 onClick={() => setPage((current) => current + 1)}
                 className="flex items-center gap-1 rounded-lg border px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-40"
               >

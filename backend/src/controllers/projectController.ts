@@ -3,7 +3,19 @@ import { Request, Response } from "express";
 import asyncHandler from "../utils/asyncHandler";
 import ApiError from "../utils/ApiError";
 import Project from "../models/Project";
+import Task from "../models/Task";
 import logActivity from "../utils/logActivity";
+
+const parseOptionalDueDate = (value: unknown): Date | undefined => {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  const parsed = new Date(String(value));
+  if (Number.isNaN(parsed.getTime())) {
+    throw new ApiError(400, "Invalid due date");
+  }
+  return parsed;
+};
 
 // CREATE PROJECT
 export const createProject = asyncHandler(
@@ -32,11 +44,13 @@ export const createProject = asyncHandler(
       throw new ApiError(400, "Invalid project status");
     }
 
+    const parsedDueDate = parseOptionalDueDate(dueDate);
+
     const project = await Project.create({
       name: name.trim(),
       description,
       status,
-      dueDate: dueDate || undefined,
+      dueDate: parsedDueDate,
       workspace: workspaceId,
       createdBy: req.userId,
     });
@@ -186,12 +200,23 @@ export const updateProject = asyncHandler(
       throw new ApiError(400, "Invalid project status");
     }
 
+    const updatePayload: Record<string, unknown> = { ...updates };
+    if ("dueDate" in updates) {
+      const parsedDueDate = parseOptionalDueDate(updates.dueDate);
+      if (parsedDueDate) {
+        updatePayload.dueDate = parsedDueDate;
+      } else {
+        delete updatePayload.dueDate;
+        updatePayload.$unset = { dueDate: 1 };
+      }
+    }
+
     const project = await Project.findOneAndUpdate(
       {
         _id: req.params.projectId,
         workspace: String(req.params.workspaceId),
       },
-      updates,
+      updatePayload,
       {
         new: true,
         runValidators: true,
@@ -231,6 +256,11 @@ export const deleteProject = asyncHandler(
     if (!project) {
       throw new ApiError(404, "Project not found");
     }
+
+    await Task.deleteMany({
+      project: project._id,
+      workspace: workspaceId,
+    });
 
     await logActivity({
       workspaceId,

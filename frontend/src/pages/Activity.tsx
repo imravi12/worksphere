@@ -8,7 +8,7 @@ import {
   Clock,
   Filter,
 } from "lucide-react";
-import api from "../services/api";
+import api, { getApiErrorMessage } from "../services/api";
 import { useWorkspace } from "../context/WorkspaceContext";
 
 interface ActivityItem {
@@ -95,13 +95,17 @@ export default function Activity() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!workspaceId) {
-      setActivities([]);
-      setLoading(false);
-      return;
-    }
+    let cancelled = false;
 
     const fetchActivities = async () => {
+      if (!workspaceId) {
+        if (!cancelled) {
+          setActivities([]);
+          setLoading(false);
+        }
+        return;
+      }
+
       try {
         setLoading(true);
         setError("");
@@ -118,18 +122,30 @@ export default function Activity() {
           }
         );
 
+        if (cancelled) return;
         setActivities(response.data.activities || []);
         setPagination(response.data.pagination);
-      } catch (err: any) {
-        setError(
-          err.response?.data?.message || "Unable to load activity history."
-        );
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setError(
+            getApiErrorMessage(err, "Unable to load activity history.")
+          );
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
-    void fetchActivities();
+    const timer = window.setTimeout(() => {
+      void fetchActivities();
+    }, 0);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [workspaceId, page, action, search]);
 
   const handleSearch = (e: FormEvent) => {

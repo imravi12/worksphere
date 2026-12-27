@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { getApiErrorMessage } from "../../services/api";
 
 export default function WorkspaceSwitcher() {
   const {
@@ -26,9 +27,9 @@ export default function WorkspaceSwitcher() {
       setName("");
       setDescription("");
       setShowForm(false);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err.response?.data?.message || "Could not create workspace."
+        getApiErrorMessage(err, "Could not create workspace.")
       );
     } finally {
       setSaving(false);

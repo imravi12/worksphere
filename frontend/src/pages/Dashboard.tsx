@@ -10,14 +10,15 @@ import {
   CalendarDays,
 } from "lucide-react";
 import { Link } from "react-router-dom";
-import api from "../services/api";
+import api, { getApiErrorMessage } from "../services/api";
 import { useWorkspace } from "../context/WorkspaceContext";
 
-interface Project {
+interface ProjectProgressItem {
   _id: string;
   name: string;
   status: string;
-  dueDate?: string;
+  totalTasks: number;
+  completedTasks: number;
 }
 
 interface Task {
@@ -42,56 +43,163 @@ interface RecentActivity {
   } | null;
 }
 
+interface DashboardStats {
+  totalProjects: number;
+  totalTasks: number;
+  todoTasks: number;
+  inProgressTasks: number;
+  completedTasks: number;
+}
+
 export default function Dashboard() {
   const { activeWorkspace } = useWorkspace();
   const workspaceId = activeWorkspace?.workspace._id;
 
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [dashboardStats, setDashboardStats] = useState<DashboardStats>({
+    totalProjects: 0,
+    totalTasks: 0,
+    todoTasks: 0,
+    inProgressTasks: 0,
+    completedTasks: 0,
+  });
+  const [projectProgress, setProjectProgress] = useState<ProjectProgressItem[]>(
+    []
+  );
+  const [recentTasks, setRecentTasks] = useState<Task[]>([]);
+  const [upcomingTasks, setUpcomingTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [activities, setActivities] = useState<RecentActivity[]>([]);
 
   useEffect(() => {
-    if (!workspaceId) {
-      setProjects([]);
-      setTasks([]);
-      setActivities([]);
-      setLoading(false);
-      return;
-    }
+    let cancelled = false;
 
     const loadDashboard = async () => {
+      if (!workspaceId) {
+        if (!cancelled) {
+          setDashboardStats({
+            totalProjects: 0,
+            totalTasks: 0,
+            todoTasks: 0,
+            inProgressTasks: 0,
+            completedTasks: 0,
+          });
+          setProjectProgress([]);
+          setRecentTasks([]);
+          setUpcomingTasks([]);
+          setActivities([]);
+          setLoading(false);
+        }
+        return;
+      }
+
       try {
         setLoading(true);
         setError("");
 
-        const [projectResponse, taskResponse, activityResponse] =
-        await Promise.all([
-          api.get(`/projects/${workspaceId}`, {
-            params: { page: 1, limit: 100 },
-          }),
-          api.get(`/tasks/${workspaceId}`, {
-            params: { page: 1, limit: 100 },
-          }),
-          api.get(`/activities/${workspaceId}`, {
-            params: { page: 1, limit: 5 },
-          }),
-        ]);
+        try {
+          const statsRes = await api.get(`/workspaces/${workspaceId}/stats`);
+          if (cancelled) return;
+          setDashboardStats(statsRes.data.stats);
+          setProjectProgress(statsRes.data.projectProgress || []);
+          setRecentTasks(statsRes.data.recentTasks || []);
+          setUpcomingTasks(statsRes.data.upcomingTasks || []);
+          setActivities(statsRes.data.recentActivities || []);
+          return;
+        } catch (statsErr: unknown) {
+          const status =
+            typeof statsErr === "object" &&
+            statsErr !== null &&
+            "response" in statsErr
+              ? (statsErr as { response?: { status?: number } }).response
+                  ?.status
+              : undefined;
+          if (status !== 404) {
+            throw statsErr;
+          }
+        }
 
-        setProjects(projectResponse.data.projects || []);
-        setTasks(taskResponse.data.tasks || []);
-        setActivities(activityResponse.data.activities || []);
-      } catch (err: any) {
-        setError(
-          err.response?.data?.message || "Unable to load dashboard."
+        // Fallback if backend stats route isn't deployed yet
+        const [projectResponse, taskResponse, activityResponse] =
+          await Promise.all([
+            api.get(`/projects/${workspaceId}`, {
+              params: { page: 1, limit: 100 },
+            }),
+            api.get(`/tasks/${workspaceId}`, {
+              params: { page: 1, limit: 100 },
+            }),
+            api.get(`/activities/${workspaceId}`, {
+              params: { page: 1, limit: 5 },
+            }),
+          ]);
+
+        if (cancelled) return;
+
+        const projectsList: { _id: string; name: string; status: string }[] =
+          projectResponse.data.projects || [];
+        const tasksList: Task[] = taskResponse.data.tasks || [];
+
+        const doneCount = tasksList.filter((t) => t.status === "done").length;
+        const todoCount = tasksList.filter((t) => t.status === "todo").length;
+        const inProgCount = tasksList.filter(
+          (t) => t.status === "in-progress"
+        ).length;
+
+        setDashboardStats({
+          totalProjects:
+            projectResponse.data.pagination?.total ?? projectsList.length,
+          totalTasks: taskResponse.data.pagination?.total ?? tasksList.length,
+          todoTasks: todoCount,
+          inProgressTasks: inProgCount,
+          completedTasks: doneCount,
+        });
+
+        setProjectProgress(
+          projectsList.slice(0, 6).map((p) => {
+            const pTasks = tasksList.filter((t) =>
+              typeof t.project === "string"
+                ? t.project === p._id
+                : t.project?._id === p._id
+            );
+            return {
+              _id: p._id,
+              name: p.name,
+              status: p.status,
+              totalTasks: pTasks.length,
+              completedTasks: pTasks.filter((t) => t.status === "done").length,
+            };
+          })
         );
+
+        setRecentTasks(tasksList.slice(0, 5));
+        setUpcomingTasks(
+          tasksList
+            .filter((t) => t.dueDate && t.status !== "done")
+            .sort(
+              (a, b) =>
+                new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime()
+            )
+            .slice(0, 5)
+        );
+        setActivities(activityResponse.data.activities || []);
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setError(getApiErrorMessage(err, "Unable to load dashboard."));
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
-    void loadDashboard();
+    const timer = window.setTimeout(() => {
+      void loadDashboard();
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [workspaceId]);
 
   if (!workspaceId) {
@@ -116,32 +224,28 @@ export default function Dashboard() {
     );
   }
 
-  const completedTasks = tasks.filter(
-    (task) => task.status === "done"
-  ).length;
+  const {
+    totalProjects,
+    totalTasks,
+    todoTasks: pendingTasks,
+    inProgressTasks,
+    completedTasks,
+  } = dashboardStats;
 
-  const pendingTasks = tasks.filter(
-    (task) => task.status === "todo"
-  ).length;
-
-  const inProgressTasks = tasks.filter(
-    (task) => task.status === "in-progress"
-  ).length;
-
-  const completionRate = tasks.length
-    ? Math.round((completedTasks / tasks.length) * 100)
+  const completionRate = totalTasks
+    ? Math.round((completedTasks / totalTasks) * 100)
     : 0;
 
   const stats = [
     {
       title: "Total Projects",
-      value: projects.length,
+      value: totalProjects,
       icon: FolderKanban,
       color: "bg-indigo-50 text-indigo-600",
     },
     {
       title: "Total Tasks",
-      value: tasks.length,
+      value: totalTasks,
       icon: ListTodo,
       color: "bg-blue-50 text-blue-600",
     },
@@ -158,24 +262,6 @@ export default function Dashboard() {
       color: "bg-amber-50 text-amber-600",
     },
   ];
-
-  const getProjectTasks = (projectId: string) =>
-    tasks.filter((task) => {
-      if (!task.project || typeof task.project === "string") {
-        return task.project === projectId;
-      }
-
-      return task.project._id === projectId;
-    });
-
-  const upcomingTasks = tasks
-    .filter((task) => task.dueDate && task.status !== "done")
-    .sort(
-      (a, b) =>
-        new Date(a.dueDate!).getTime() -
-        new Date(b.dueDate!).getTime()
-    )
-    .slice(0, 5);
 
   const getDeadlineLabel = (date: string) => {
     const today = new Date();
@@ -322,7 +408,7 @@ export default function Dashboard() {
           </div>
 
           <div className="mt-4 space-y-4">
-            {tasks.slice(0, 5).map((task) => (
+            {recentTasks.map((task) => (
               <div
                 key={task._id}
                 className="flex items-center justify-between gap-3 border-b pb-3 last:border-0"
@@ -344,7 +430,7 @@ export default function Dashboard() {
               </div>
             ))}
 
-            {tasks.length === 0 && (
+            {recentTasks.length === 0 && (
               <p className="py-8 text-center text-sm text-slate-400">
                 No tasks available yet.
               </p>
@@ -368,15 +454,10 @@ export default function Dashboard() {
         </div>
 
         <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {projects.slice(0, 6).map((project) => {
-            const projectTasks = getProjectTasks(project._id);
-            const projectCompleted = projectTasks.filter(
-              (task) => task.status === "done"
-            ).length;
-
-            const progress = projectTasks.length
+          {projectProgress.map((project) => {
+            const progress = project.totalTasks
               ? Math.round(
-                  (projectCompleted / projectTasks.length) * 100
+                  (project.completedTasks / project.totalTasks) * 100
                 )
               : 0;
 
@@ -396,7 +477,7 @@ export default function Dashboard() {
                 </div>
 
                 <div className="mt-4 flex justify-between text-xs text-slate-500">
-                  <span>{projectTasks.length} tasks</span>
+                  <span>{project.totalTasks} tasks</span>
                   <span className="font-semibold text-indigo-600">
                     {progress}%
                   </span>
@@ -416,7 +497,7 @@ export default function Dashboard() {
             );
           })}
 
-          {projects.length === 0 && (
+          {projectProgress.length === 0 && (
             <p className="py-6 text-sm text-slate-400">
               No projects created yet.
             </p>

@@ -1,5 +1,5 @@
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   Plus,
   Trash2,
@@ -10,7 +10,7 @@ import {
   ChevronRight,
   X,
 } from "lucide-react";
-import api from "../services/api";
+import api, { getApiErrorMessage } from "../services/api";
 import { useWorkspace } from "../context/WorkspaceContext";
 
 interface Project {
@@ -67,7 +67,7 @@ export default function Projects() {
     hasPreviousPage: false,
   });
 
-  const fetchProjects = async () => {
+  const fetchProjects = useCallback(async () => {
     if (!workspaceId) {
       setProjects([]);
       setLoading(false);
@@ -99,18 +99,21 @@ export default function Projects() {
           hasPreviousPage: false,
         }
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err.response?.data?.message || "Unable to load projects."
+        getApiErrorMessage(err, "Unable to load projects.")
       );
     } finally {
       setLoading(false);
     }
-  };
+  }, [workspaceId, page, search, statusFilter]);
 
   useEffect(() => {
-    void fetchProjects();
-  }, [workspaceId, page, search, statusFilter]);
+    const timer = window.setTimeout(() => {
+      void fetchProjects();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchProjects]);
 
   const resetForm = () => {
     setName("");
@@ -165,12 +168,14 @@ export default function Projects() {
       // Return to first page after creating or editing.
       setPage(1);
       await fetchProjects();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err.response?.data?.message ||
-          (editingProject
+        getApiErrorMessage(
+          err,
+          editingProject
             ? "Unable to update project."
-            : "Unable to create project.")
+            : "Unable to create project."
+        )
       );
     } finally {
       setSaving(false);
@@ -201,9 +206,9 @@ export default function Projects() {
       } else {
         await fetchProjects();
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err.response?.data?.message || "Unable to delete project."
+        getApiErrorMessage(err, "Unable to delete project.")
       );
     }
   };

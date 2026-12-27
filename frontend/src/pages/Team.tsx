@@ -1,7 +1,7 @@
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Users, UserPlus, Mail, Shield } from "lucide-react";
-import api from "../services/api";
+import api, { getApiErrorMessage } from "../services/api";
 import { useWorkspace } from "../context/WorkspaceContext";
 
 interface Member {
@@ -17,6 +17,8 @@ interface Member {
 export default function Team() {
   const { activeWorkspace } = useWorkspace();
   const workspaceId = activeWorkspace?.workspace._id;
+  const userRole = activeWorkspace?.role;
+  const canManage = userRole === "owner" || userRole === "manager";
 
   const [members, setMembers] = useState<Member[]>([]);
   const [loading, setLoading] = useState(true);
@@ -27,7 +29,7 @@ export default function Team() {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"manager" | "employee">("employee");
 
-  const fetchMembers = async () => {
+  const fetchMembers = useCallback(async () => {
     if (!workspaceId) {
       setMembers([]);
       setLoading(false);
@@ -43,18 +45,21 @@ export default function Team() {
       );
 
       setMembers(response.data.members || []);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err.response?.data?.message || "Unable to load team members."
+        getApiErrorMessage(err, "Unable to load team members.")
       );
     } finally {
       setLoading(false);
     }
-  };
+  }, [workspaceId]);
 
   useEffect(() => {
-    void fetchMembers();
-  }, [workspaceId]);
+    const timer = window.setTimeout(() => {
+      void fetchMembers();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchMembers]);
 
   const handleAddMember = async (e: FormEvent) => {
     e.preventDefault();
@@ -75,9 +80,9 @@ export default function Team() {
       setSuccess("Team member added successfully.");
 
       await fetchMembers();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err.response?.data?.message || "Unable to add team member."
+        getApiErrorMessage(err, "Unable to add team member.")
       );
     } finally {
       setSaving(false);
@@ -102,63 +107,92 @@ export default function Team() {
       </div>
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="rounded-xl border bg-white p-5 lg:col-span-1">
-          <div className="mb-5 flex items-center gap-3">
-            <div className="rounded-lg bg-indigo-50 p-3 text-indigo-600">
-              <UserPlus size={22} />
-            </div>
-            <div>
-              <h2 className="font-semibold">Add Team Member</h2>
-              <p className="text-xs text-slate-500">
-                Invite an existing WorkSphere user
-              </p>
-            </div>
-          </div>
-
-          <form onSubmit={handleAddMember} className="space-y-4">
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Email Address
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="member@example.com"
-                className="w-full rounded-lg border border-slate-300 p-3 text-sm outline-none focus:border-indigo-500"
-              />
+        {canManage ? (
+          <div className="rounded-xl border bg-white p-5 lg:col-span-1">
+            <div className="mb-5 flex items-center gap-3">
+              <div className="rounded-lg bg-indigo-50 p-3 text-indigo-600">
+                <UserPlus size={22} />
+              </div>
+              <div>
+                <h2 className="font-semibold">Add Team Member</h2>
+                <p className="text-xs text-slate-500">
+                  Invite an existing WorkSphere user
+                </p>
+              </div>
             </div>
 
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Workspace Role
-              </label>
-              <select
-                value={role}
-                onChange={(e) =>
-                  setRole(e.target.value as "manager" | "employee")
-                }
-                className="w-full rounded-lg border border-slate-300 p-3 text-sm"
+            <form onSubmit={handleAddMember} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="member-email"
+                  className="mb-2 block text-sm font-medium"
+                >
+                  Email Address
+                </label>
+                <input
+                  id="member-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="member@example.com"
+                  className="w-full rounded-lg border border-slate-300 p-3 text-sm outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="member-role"
+                  className="mb-2 block text-sm font-medium"
+                >
+                  Workspace Role
+                </label>
+                <select
+                  id="member-role"
+                  value={role}
+                  onChange={(e) =>
+                    setRole(e.target.value as "manager" | "employee")
+                  }
+                  className="w-full rounded-lg border border-slate-300 p-3 text-sm"
+                >
+                  <option value="employee">Employee</option>
+                  <option value="manager">Manager</option>
+                </select>
+              </div>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 py-3 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
               >
-                <option value="employee">Employee</option>
-                <option value="manager">Manager</option>
-              </select>
+                <UserPlus size={17} />
+                {saving ? "Adding..." : "Add Member"}
+              </button>
+            </form>
+
+            <p className="mt-4 text-xs text-slate-500">
+              The user must already have a WorkSphere account.
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-xl border bg-white p-5 lg:col-span-1">
+            <div className="mb-4 flex items-center gap-3">
+              <div className="rounded-lg bg-slate-100 p-3 text-slate-600">
+                <Shield size={22} />
+              </div>
+              <div>
+                <h2 className="font-semibold text-slate-900">Member Access</h2>
+                <p className="text-xs text-slate-500">
+                  Role: <span className="capitalize">{userRole}</span>
+                </p>
+              </div>
             </div>
-
-            <button
-              disabled={saving}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 py-3 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
-            >
-              <UserPlus size={17} />
-              {saving ? "Adding..." : "Add Member"}
-            </button>
-          </form>
-
-          <p className="mt-4 text-xs text-slate-500">
-            The user must already have a WorkSphere account.
-          </p>
-        </div>
+            <p className="text-sm leading-6 text-slate-500">
+              Only workspace owners and managers can invite new members or
+              change workspace roles.
+            </p>
+          </div>
+        )}
 
         <div className="rounded-xl border bg-white p-5 lg:col-span-2">
           <div className="mb-5 flex items-center justify-between">

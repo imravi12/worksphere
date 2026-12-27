@@ -1,11 +1,23 @@
 
 import { Request, Response } from "express";
+import mongoose from "mongoose";
 import asyncHandler from "../utils/asyncHandler";
 import ApiError from "../utils/ApiError";
 import Task from "../models/Task";
 import Project from "../models/Project";
 import WorkspaceMember from "../models/WorkspaceMember";
 import logActivity from "../utils/logActivity";
+
+const parseOptionalDueDate = (value: unknown): Date | undefined => {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  const parsed = new Date(String(value));
+  if (Number.isNaN(parsed.getTime())) {
+    throw new ApiError(400, "Invalid due date");
+  }
+  return parsed;
+};
 
 // CREATE TASK
 export const createTask = asyncHandler(
@@ -37,8 +49,8 @@ export const createTask = asyncHandler(
       throw new ApiError(400, "Invalid task priority");
     }
 
-    if (!projectId) {
-      throw new ApiError(400, "Project ID is required");
+    if (!projectId || !mongoose.Types.ObjectId.isValid(String(projectId))) {
+      throw new ApiError(400, "Valid project ID is required");
     }
 
     const project = await Project.findOne({
@@ -51,6 +63,10 @@ export const createTask = asyncHandler(
     }
 
     if (assignedTo) {
+      if (!mongoose.Types.ObjectId.isValid(String(assignedTo))) {
+        throw new ApiError(400, "Invalid assigned user ID");
+      }
+
       const member = await WorkspaceMember.findOne({
         workspace: workspaceId,
         user: assignedTo,
@@ -64,6 +80,8 @@ export const createTask = asyncHandler(
       }
     }
 
+    const parsedDueDate = parseOptionalDueDate(dueDate);
+
     const task = await Task.create({
       title: title.trim(),
       description,
@@ -72,7 +90,7 @@ export const createTask = asyncHandler(
       assignedTo: assignedTo || undefined,
       createdBy: userId,
       priority,
-      dueDate: dueDate || undefined,
+      dueDate: parsedDueDate,
     });
 
     await logActivity({
@@ -125,7 +143,11 @@ export const getTasks = asyncHandler(
 
     // Filter by project
     if (req.query.projectId) {
-      filter.project = String(req.query.projectId);
+      const projectIdParam = String(req.query.projectId);
+      if (!mongoose.Types.ObjectId.isValid(projectIdParam)) {
+        throw new ApiError(400, "Invalid project filter");
+      }
+      filter.project = projectIdParam;
     }
 
     // Filter by status
@@ -155,8 +177,14 @@ export const getTasks = asyncHandler(
       filter.assignedTo = req.userId;
     } else if (req.query.assignedTo === "me") {
       filter.assignedTo = req.userId;
+    } else if (req.query.assignedTo === "unassigned") {
+      filter.assignedTo = null;
     } else if (req.query.assignedTo) {
-      filter.assignedTo = String(req.query.assignedTo);
+      const assigneeParam = String(req.query.assignedTo);
+      if (!mongoose.Types.ObjectId.isValid(assigneeParam)) {
+        throw new ApiError(400, "Invalid assignee filter");
+      }
+      filter.assignedTo = assigneeParam;
     }
 
     // Search by title or description
@@ -319,11 +347,15 @@ export const updateTask = asyncHandler(
       }
 
       if (dueDate !== undefined) {
-        task.dueDate = dueDate || undefined;
+        task.dueDate = parseOptionalDueDate(dueDate);
       }
 
       if (assignedTo !== undefined) {
         if (assignedTo) {
+          if (!mongoose.Types.ObjectId.isValid(String(assignedTo))) {
+            throw new ApiError(400, "Invalid assigned user ID");
+          }
+
           const member = await WorkspaceMember.findOne({
             workspace: workspaceId,
             user: assignedTo,

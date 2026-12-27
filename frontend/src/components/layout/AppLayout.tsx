@@ -15,7 +15,7 @@ export default function AppLayout() {
       />
 
       {/* Main content */}
-      <div className="min-h-screen min-w-0 md:ml-64">
+      <div className="min-h-screen min-w-0 lg:ml-64">
         <Header onMenuClick={() => setSidebarOpen(true)} />
 
         <main className="min-w-0 overflow-x-hidden p-4 md:p-6 lg:p-8">
