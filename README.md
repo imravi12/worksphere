@@ -7,6 +7,10 @@ WorkSphere is a full-stack, multi-tenant workspace, project, and task management
 
 **Live Application:** [https://worksphere-rosy.vercel.app](https://worksphere-rosy.vercel.app)
 
+> **Instant Demo Access:** On the login screen, click **Demo Manager** or **Demo Employee** for one-click access to pre-seeded workspaces, projects, tasks, and RBAC role views (no manual registration required).
+
+![WorkSphere Dashboard Preview](./docs/preview.png)
+
 ---
 
 ## Key Features
@@ -128,8 +132,8 @@ npm run dev
 ## Verification Scripts
 
 ```bash
-# Backend type-check & compile
-cd backend && npm run build
+# Backend unit tests, type-check & compile
+cd backend && npm test && npm run build
 
 # Frontend lint & production bundle
 cd ../frontend && npm run lint && npm run build
